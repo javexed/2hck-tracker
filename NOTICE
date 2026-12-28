@@ -1,0 +1,26 @@
+2hck-tracker
+Copyright (c) 2026 The 2hck-tracker Authors
+
+The code in this repository is licensed under either of the Apache License,
+Version 2.0 (LICENSE-APACHE) or the MIT license (LICENSE-MIT), at your option.
+
+Not covered by that licence, and not ours to license:
+
+- Scouts Canada's badge names, requirement text and badge pictures are not
+  part of this repository: whoever runs the tracker loads their own catalogue.
+  The section and award names, the Program Areas and the headings of the
+  Adventure Application Form are Scouts Canada's terms, used to describe what
+  the software works with. This project is not affiliated with, endorsed by
+  or sponsored by Scouts Canada or ScoutsTracker.
+- The logo and icons in web/public are placeholders. Put your own group's
+  there, or upload a logo on the IT page.
+- No member records are part of this repository.
+
+Map pictures, place search, hospital lookups and driving directions come from
+OpenStreetMap and services built on it (tile.openstreetmap.org, Nominatim,
+Overpass, Valhalla). Map data (c) OpenStreetMap contributors, available under
+the Open Database License: https://www.openstreetmap.org/copyright
+Their usage policies apply to whoever runs the tracker.
+
+The maps are drawn with Leaflet, (c) Volodymyr Agafonkin and contributors,
+BSD 2-Clause License.
