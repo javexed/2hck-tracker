@@ -1,0 +1,46 @@
+# The preview copy: the tracker as the studio's builder has changed it, with
+# made-up names only. Its own database and its own keys; reached through the
+# tracker's tunnel (it joins that network as "preview-app").
+#   docker compose -f compose.preview.yaml --env-file preview.env up -d --build
+name: preview
+services:
+  # Named apart from the tracker's own "app" and "db": this app sits on the tracker's network too,
+  # and a shared name there would send the tracker's visitors here.
+  preview-app:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: 2hck-tracker:preview
+    env_file: preview.env
+    environment:
+      DATABASE_URL: postgres://tracker:${DB_PASSWORD}@preview-db:5432/tracker
+      VIEW_AS: "on"
+      MESSAGING: test
+    depends_on:
+      preview-db: { condition: service_healthy }
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks:
+      default:
+      tracker:
+
+  preview-db:
+    image: postgres:17.12
+    environment:
+      POSTGRES_USER: tracker
+      POSTGRES_DB: tracker
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql/data
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "tracker", "-d", "tracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  tracker: { name: tracker_default, external: true }
+volumes:
+  db:

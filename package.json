@@ -1,0 +1,15 @@
+{
+  "name": "2hck-tracker",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "packageManager": "pnpm@10.12.1",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev:db": "docker compose -f deploy/compose.dev.yaml up -d db",
+    "dev:server": "pnpm --filter shared build && pnpm --filter server dev",
+    "dev:web": "pnpm --filter shared build && pnpm --filter web dev",
+    "build": "pnpm --filter shared build && pnpm --filter web build && pnpm --filter server build",
+    "test": "pnpm --filter shared build && pnpm --filter server test && pnpm --filter web test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

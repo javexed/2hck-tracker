@@ -1,0 +1,7 @@
+# Nothing from the host but the sources goes into a build.
+.git
+.env
+**/.env
+**/node_modules
+**/dist
+deploy/.env
