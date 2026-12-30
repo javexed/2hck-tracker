@@ -6,7 +6,7 @@
 //
 //   DATABASE_URL=… DATA_KEY=… tsx src/import/scoutstracker.ts [--catalogue-only] <copy folder>
 import { readFile } from 'node:fs/promises'
-import type { Kysely } from 'kysely'
+import type { Kysely, Transaction } from 'kysely'
 import type { MemberRole, PrivateDetail } from 'shared'
 import { connect, type Database } from '../db.js'
 import { migrate } from '../migrate.js'
@@ -92,7 +92,9 @@ export async function importCopy(db: Kysely<Database>, seal: Sealer, folder: str
   const count = (k: string, n = 1) => (report[k] = (report[k] ?? 0) + n)
   const roleKeys = new Map<number, string>(((tables.Roles ?? []) as { roleid: number; key: string }[]).map((r) => [r.roleid, r.key]))
 
-  await db.transaction().execute(async (tx) => {
+  // Given a transaction (the IT page's import: every section or none), it joins it.
+  const within = <T>(fn: (tx: Transaction<Database>) => Promise<T>) => (db.isTransaction ? fn(db as Transaction<Database>) : db.transaction().execute(fn))
+  await within(async (tx) => {
     const section = await tx.selectFrom('section').selectAll().where('key', '=', sectionKey).executeTakeFirstOrThrow()
     const positions = new Map((await tx.selectFrom('section').select(['id', 'position']).execute()).map((x) => [x.id, x.position]))
     const roleOf = (m: StMember): [MemberRole, Kind] | undefined => (section.id === GROUP ? GROUP_ROLE : ROLE_KEYS[roleKeys.get(m.role) ?? ''])
@@ -131,6 +133,9 @@ export async function importCopy(db: Kysely<Database>, seal: Sealer, folder: str
 
     // Members. A person here before, in this section or another, keeps their one record: this copy adds or updates their stay.
     const memberIds = new Map<number, number>()
+    const fromRegister = await tx.selectFrom('member').select(['id', 'membership_number']).where('registration_seen_on', 'is not', null).execute()
+    const seenByMyScouts = new Set(fromRegister.map((x) => x.id))
+    const numbers = new Map(fromRegister.map((x) => [x.id, x.membership_number]))
     for (const m of Object.values(members)) {
       const role = roleOf(m)
       if (!role) { count('members skipped: unknown role'); continue }
@@ -180,6 +185,11 @@ export async function importCopy(db: Kysely<Database>, seal: Sealer, folder: str
         section_id: now.section_id, role: now.role as MemberRole, status: now.status, patrol_id: now.patrol_id, joined_on: now.joined_on, left_on: now.left_on,
         kind: here || now.section_id === GROUP ? kind : undefined, ...(here ? personal : {}), updated_at: new Date(),
       }).where('id', '=', memberId).execute()
+      // A number MyScouts has given (import/myscouts.ts) is the register's own: this copy does not replace it.
+      if (here && seenByMyScouts.has(memberId) && numbers.get(memberId) !== personal.membership_number) {
+        await tx.updateTable('member').set({ membership_number: numbers.get(memberId) ?? null }).where('id', '=', memberId).execute()
+        count('membership numbers kept from MyScouts')
+      }
       memberIds.set(m.memberid, memberId)
       count(`stays: ${role[1]}`)
       if (priv.length) count('members with private details')

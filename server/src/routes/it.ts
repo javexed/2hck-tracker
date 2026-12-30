@@ -5,7 +5,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import type { Kysely } from 'kysely'
-import { SendingInput, AmazonInput, Problem, SendGridInput, SendingResult, SendingSetup, SendingTry, TwilioInput } from 'shared'
+import { SendingInput, AmazonInput, Problem, SendGridInput, SendingResult, SendingSetup, SendingTry, TwilioInput, ImportsSummary } from 'shared'
 import type { Database } from '../db.js'
 import type { Sealer } from '../crypto.js'
 import { audit, has } from '../rules.js'
@@ -58,6 +58,15 @@ export function itRoutes(db: Kysely<Database>, sealer: Sealer, mode: 'off' | 'te
       await audit(db, req.me!, 'sending setup changed', { provider, enabled, secretChanged: !!secret.trim() })
       return null
     }
+
+    // For the IT page's list of imports: when each last loaded, and how many MyScouts differences wait for an answer.
+    app.get('/api/it/imports', { schema: { response: { 200: ImportsSummary, 403: Problem } } }, async (req, reply) => {
+      if (!allowed(req)) return reply.code(403).send(no)
+      const last = await db.selectFrom('audit').select(['action', (eb) => eb.fn.max('at').as('at')]).where('action', 'in', ['scoutstracker import loaded', 'myscouts import loaded', 'myscouts daily update loaded']).groupBy('action').execute()
+      const at = (action: string) => last.find((l) => l.action === action)?.at?.toISOString() ?? null
+      const open = await db.selectFrom('myscouts_decision').select((eb) => eb.fn.countAll<string>().as('n')).where('decided', 'is', null).executeTakeFirstOrThrow()
+      return { scoutsTrackerLoadedAt: at('scoutstracker import loaded'), myScoutsLoadedAt: [at('myscouts import loaded'), at('myscouts daily update loaded')].filter((x): x is string => !!x).sort().pop() ?? null, toDecide: Number(open.n) }
+    })
 
     app.get('/api/it/sending', { schema: { response: { 200: SendingSetup, 403: Problem } } }, async (req, reply) => (allowed(req) ? setup() : reply.code(403).send(no)))
 

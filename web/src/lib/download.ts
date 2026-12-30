@@ -22,3 +22,14 @@ export function saveFile(blob: Blob, name: string, open: string) {
 export function forgetFile() {
   lastFile.value = null
 }
+
+/** The same, for a file that is only saved (nothing to open in a tab). */
+export function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob)
+  const a = Object.assign(document.createElement('a'), { href: url, download: name, style: 'display:none' })
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+  toast(`Saved to your downloads: ${name}`, 8000)
+}

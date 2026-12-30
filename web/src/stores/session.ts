@@ -1,6 +1,6 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import type { Home, Me, MemberRole, Permission } from 'shared'
+import type { Demo, Home, Me, MemberRole, Permission } from 'shared'
 import { approves, staff, ROLE_LABELS } from 'shared'
 import { api, ApiError, onSectionFollowed, SECTION } from '../api'
 import { router } from '../router'
@@ -17,6 +17,11 @@ export const useSession = defineStore('session', () => {
   const testMessaging = ref(false)
   /** A commissioner who is also a parent: has youth of their own on the roster. */
   const hasFamily = ref(false)
+  /** The person really signed in is a tester: they have the Try it checklist. */
+  const realTester = ref(false)
+  /** The preview copy's demo: made-up things kept ready to try. Null on the real tracker. */
+  const demo = ref<Demo | null>(null)
+  async function resetDemo() { demo.value = await api.resetDemo(); void countTasks() }
 
   async function load() {
     try {
@@ -31,6 +36,9 @@ export const useSession = defineStore('session', () => {
     hasFamily.value = false
     if (approves(me.value?.role)) void api.members().then((m) => (hasFamily.value = m.length > 0), () => {})
     if (me.value) void api.messaging().then((m) => (testMessaging.value = m.test), () => {})
+    // The checklist belongs to the person really signed in: it stays while they look as someone else.
+    if (me.value) void api.demo().then((d) => (demo.value = d.on ? d : null), () => (demo.value = null))
+    if (me.value) void api.tryIt().then(() => (realTester.value = true), () => (realTester.value = false))
   }
   async function countTasks(home?: Home) {
     if (!me.value) return (tasks.value = 0)
@@ -49,12 +57,16 @@ export const useSession = defineStore('session', () => {
   /** Same rules as the server's (server/src/rules.ts); the server has the last word. */
   const seesRoster = computed(() => staff(me.value?.role) && (may('basic') || may('administer')))
   const editsRoster = computed(() => may('administer'))
+  /** The studio lets these in (studio/server.mjs asks the tracker the same thing). */
+  const opensStudio = computed(() => may('administer') || may('tester'))
   const schedules = computed(() => staff(me.value?.role) && may('schedule'))
   const decidesForms = computed(() => approves(me.value?.role))
   const seesForms = computed(() => decidesForms.value || seesRoster.value || schedules.value)
   const handlesMoney = computed(() => staff(me.value?.role) && may('money'))
 
   const sendsMessages = computed(() => staff(me.value?.role) && may('messages'))
+  /** Reads the team inbox and answers a family: every leader. */
+  const answersFamilies = computed(() => me.value?.role === 'leader' || sendsMessages.value)
   /** The section in view, with its own words (a Pack has Lairs), and the others this person may switch to. */
   const sections = computed(() => me.value?.sections ?? [])
   const section = computed(() => sections.value.find((s) => s.id === me.value?.section) ?? null)
@@ -92,5 +104,5 @@ export const useSession = defineStore('session', () => {
     if (section.value) toast(`Now in ${section.value.name}`)
   })
 
-  return { sections, section, many, inSection, switchSection, suggests, words, names, roleLabel, hasFamily, testMessaging, tasks, countTasks, sendsMessages, me, problem, loaded, load, may, seesRoster, editsRoster, schedules, handlesMoney, decidesForms, seesForms }
+  return { sections, section, many, inSection, switchSection, suggests, words, names, roleLabel, hasFamily, testMessaging, tasks, countTasks, demo, resetDemo, realTester, answersFamilies, sendsMessages, opensStudio, me, problem, loaded, load, may, seesRoster, editsRoster, schedules, handlesMoney, decidesForms, seesForms }
 })

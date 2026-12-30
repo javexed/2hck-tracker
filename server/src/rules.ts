@@ -1,10 +1,16 @@
 // Who may see and change what. Every route asks here; nothing decides on its own.
 import { sql, type ExpressionBuilder, type Kysely } from 'kysely'
 import type { Me, Permission, Section } from 'shared'
-import { approves, staff, SCOUTS_SECTION } from 'shared'
+import { approves, staff, SCOUTER_DEFAULT, SCOUTS_SECTION } from 'shared'
 import type { Database } from './db.js'
 
 export const has = (me: Me, permission: Permission) => me.permissions.includes(permission)
+
+/** What IT setup gives a Scouter (a leader who is not senior) beside the roster. */
+export async function scouterTicks(db: Kysely<Database>): Promise<string[]> {
+  const stored = (await db.selectFrom('troop_setting').select('value').where('key', '=', 'scouter_permissions').executeTakeFirst())?.value
+  return stored === undefined ? [...SCOUTER_DEFAULT] : stored.split(',').filter(Boolean)
+}
 
 /** The section a request is about. */
 export const sectionOf = (me: Me) => me.section ?? SCOUTS_SECTION
@@ -48,8 +54,9 @@ export async function familySections(db: Kysely<Database>, me: Me): Promise<numb
 }
 
 /** Sets the section in view: the one asked for when allowed, else the person's own, else the first allowed. */
-export async function placeIn(db: Kysely<Database>, me: Me, asked: unknown): Promise<Me> {
-  const sections = await sectionsFor(db, me)
+export async function placeIn(db: Kysely<Database>, me: Me, asked: unknown, every = false): Promise<Me> {
+  // every: a test stand-in for a role, who is on no roster, may be put in any section.
+  const sections = await sectionsFor(db, every ? { ...me, permissions: [...me.permissions, 'administer'] } : me)
   const allowed = (id: number | null | undefined) => sections.some((s) => s.id === id)
   const own = (await db.selectFrom('person').innerJoin('member', 'member.id', 'person.member_id').select('member.section_id').where('person.id', '=', me.id).executeTakeFirst())?.section_id
   const wanted = Number(asked)
@@ -96,6 +103,16 @@ export const seesRoster = (me: Me) => staff(me.role) && (has(me, 'basic') || has
 
 /** Roster changes: adding, editing, patrols. */
 export const editsRoster = (me: Me) => has(me, 'administer')
+/** Naming patrols and moving people between them: any leader, and those who administer. */
+export const arrangesPatrols = (me: Me) => me.role === 'leader' || editsRoster(me)
+/** The same, and the youth Troop Leader: a youth who signs in and whose own roster entry has that role. They arrange youth only. */
+export async function arranges(db: Kysely<Database>, me: Me): Promise<false | 'all' | 'youth'> {
+  if (arrangesPatrols(me)) return 'all'
+  if (me.role !== 'youth') return false
+  const self = await db.selectFrom('person').innerJoin('member', 'member.id', 'person.member_id').select('member.id')
+    .where('person.id', '=', me.id).where('member.role', '=', 'troop_leader').where('member.kind', '=', 'youth').where('member.status', '=', 'active').where(inSection(db, sectionOf(me))).executeTakeFirst()
+  return self ? 'youth' : false
+}
 
 /** The members someone who doesn't see the roster may see: those linked to their address, and themself. */
 export async function ownMemberIds(db: Kysely<Database>, me: Me): Promise<Set<number>> {
@@ -104,6 +121,49 @@ export async function ownMemberIds(db: Kysely<Database>, me: Me): Promise<Set<nu
   const ids = new Set(viewed.map((v) => v.member_id))
   if (self?.member_id) ids.add(self.member_id)
   return ids
+}
+
+/** A new record for an adult who has none: in the Group, known by this address. */
+async function makeAdult(db: Kysely<Database>, email: string, name: string, role: string): Promise<number> {
+  const [first, ...rest] = name.trim().split(/\s+/)
+  const group = await db.selectFrom('section').select('id').where('key', '=', 'group').executeTakeFirst()
+  const kind = role === 'parent' ? ('parent' as const) : ('other' as const)
+  const made = await db.insertInto('member').values({ first_name: first || 'Parent', last_name: rest.join(' '), kind, role: kind, status: 'active', st_id: null, patrol_id: null, birthdate: null, joined_on: null, left_on: null, scouting_since: null, membership_number: null, private_details: null, st_person_id: null, registration_status: null, registration_year: null, renewed_next_year: null, ...(group ? { section_id: group.id } : {}) }).returning('id').executeTakeFirstOrThrow()
+  await db.insertInto('member_email').values({ member_id: made.id, email }).onConflict((oc) => oc.doNothing()).execute()
+  await syncStay(db, made.id)
+  return made.id
+}
+/** An adult's record already kept under this address (made when they answered by text, say). */
+const adultAt = async (db: Kysely<Database>, email: string) =>
+  (await db.selectFrom('member_email').innerJoin('member', 'member.id', 'member_email.member_id').select('member.id').where('member_email.email', '=', email).where('member.kind', '<>', 'youth').where('member.status', '=', 'active').orderBy('member.id').executeTakeFirst())?.id
+
+/**
+ * The signed-in adult's own record, made when they first answer or sign up for themselves: a parent has
+ * none until then. A youth's sign-in is tied to its record by a Scouter, never here. The name is the one
+ * they give, for a sign-in that only says whose parent they are.
+ */
+export async function selfRecord(db: Kysely<Database>, me: Me, name = ''): Promise<number | null> {
+  const person = await db.selectFrom('person').select(['member_id', 'name']).where('id', '=', me.id).executeTakeFirst()
+  if (!person || me.role === 'youth') return null
+  if (person.member_id) return person.member_id
+  const given = name.trim().replace(/\s+/g, ' ')
+  const id = (await adultAt(db, me.email)) ?? (await makeAdult(db, me.email, given || person.name, me.role))
+  await db.updateTable('person').set({ member_id: id, ...(given && /^parent of /i.test(person.name) ? { name: given } : {}) }).where('id', '=', me.id).execute()
+  await audit(db, me, 'own record made', { member: id })
+  return id
+}
+/** The same for an address that answers by text: its sign-in's record, one kept under the address, or a new one. */
+export async function adultRecordFor(db: Kysely<Database>, email: string): Promise<number> {
+  const person = await db.selectFrom('person').select(['id', 'member_id', 'name', 'role']).where('email', '=', email).executeTakeFirst()
+  if (person?.member_id) return person.member_id
+  let id = await adultAt(db, email)
+  if (!id) {
+    const kids = await db.selectFrom('member_viewer').innerJoin('member', 'member.id', 'member_viewer.member_id').select('member.first_name').where('member_viewer.email', '=', email).where('member.kind', '=', 'youth').orderBy('member.first_name').execute()
+    id = await makeAdult(db, email, person?.name ?? (kids.length ? `Parent of ${kids.map((k) => k.first_name).join(', ')}` : 'Parent'), person?.role ?? 'parent')
+    await db.insertInto('audit').values({ person_id: null, action: 'own record made', detail: JSON.stringify({ member: id, by: 'text' }) }).execute()
+  }
+  if (person && person.role !== 'youth') await db.updateTable('person').set({ member_id: id }).where('id', '=', person.id).execute()
+  return id
 }
 
 /** Medical and contact details: leaders with "private", and a family for its own members. */
@@ -128,6 +188,9 @@ export async function marksReady(db: Kysely<Database>, me: Me, memberId: number)
 /** Creating and changing events, taking attendance: leaders with "schedule". */
 export const schedules = (me: Me) => staff(me.role) && has(me, 'schedule')
 
+/** Marking who is here while an event runs: any leader, and whoever manages the calendar. */
+export const takesRoll = (me: Me) => me.role === 'leader' || schedules(me)
+
 /** Events marked leaders only: every leader, the commissioner and the committee see them; families and youth do not. */
 export const seesLeaderEvents = (me: Me) => me.role === 'leader' || approves(me.role)
 
@@ -138,6 +201,8 @@ export const seesForms = (me: Me) => decidesForms(me) || seesRoster(me) || sched
 
 /** Writing to the troop by email and text: leaders with "messages". */
 export const sendsMessages = (me: Me) => staff(me.role) && has(me, 'messages')
+/** Reading the team inbox and answering a family: every leader, and whoever sends messages. */
+export const answersFamilies = (me: Me) => me.role === 'leader' || sendsMessages(me)
 /** The commissioner and the committee write to the Scouters and to each other, never to youth or families. */
 export const SCOUTER_AUDIENCES = ['leaders', 'group', 'scouters']
 export const writesTo = (me: Me, audience: string) => sendsMessages(me) || (approves(me.role) && SCOUTER_AUDIENCES.includes(audience))

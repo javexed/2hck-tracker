@@ -7,7 +7,7 @@ let kim: number, lee: number
 beforeAll(async () => {
   t = await setup('inventory')
   await t.person('badges@example.com', 'leader', ['basic', 'badges'])
-  await t.person('basic@example.com', 'leader', ['basic'])
+  await t.person('basic@example.com', 'committee', ['basic']) // a leader has every leader's permission; a committee member only what is ticked
   await t.db.insertInto('badge').values({ id: 'knots', name: 'Knots', short_name: 'Knots', type: 'badge', category: 'x' } as never).execute()
   const m = await t.db.insertInto('member').values([{ first_name: 'Kim', last_name: 'K', kind: 'youth', role: 'scout' }, { first_name: 'Lee', last_name: 'L', kind: 'youth', role: 'scout' }]).returning('id').execute()
   ;[kim, lee] = [m[0]!.id, m[1]!.id]
@@ -49,5 +49,23 @@ describe('a hand-out', () => {
     const back = (await t.as(who, 'POST', '/api/inventory/take-back', { memberId: m, badgeId: badge })).json()
     expect(back.recent.some((r: { memberId: number }) => r.memberId === m)).toBe(false)
     expect(back.waiting.some((w: { memberId: number }) => w.memberId === m)).toBe(true)
+  })
+})
+describe('ready to award', () => {
+  it('lists a youth with every requirement done, awards them together, and shows them on the wall chart', async () => {
+    await t.db.insertInto('badge').values({ id: 'campingskills1', name: 'Camping Skills 1', short_name: 'Camping 1', type: 'oas', oas_skill: 'Camping Skills', oas_stage: 1, logic: '1&2', category: 'x' } as never).execute()
+    await t.db.insertInto('requirement').values([{ id: 'campingskills1.1', badge_id: 'campingskills1', code: '1', text: 'a', position: 1 }, { id: 'campingskills1.2', badge_id: 'campingskills1', code: '2', text: 'b', position: 2 }]).execute()
+    const mark = (member_id: number, requirement_id: string) => ({ member_id, requirement_id, state: 'done' as const, at: new Date(), recorded_by: 'x' })
+    await t.db.insertInto('requirement_mark').values([mark(kim, 'campingskills1.1'), mark(kim, 'campingskills1.2'), mark(lee, 'campingskills1.1')] as never).execute()
+    const inv = (await t.as('badges@example.com', 'GET', '/api/inventory')).json()
+    expect(inv.ready).toEqual([{ memberId: kim, name: 'Kim K', badgeId: 'campingskills1', badgeName: 'Camping Skills 1' }])
+    const body = { on: '2026-12-29', awards: inv.ready.map((r: { memberId: number; badgeId: string }) => ({ memberId: r.memberId, badgeId: r.badgeId })) }
+    expect((await t.as('basic@example.com', 'POST', '/api/inventory/award', body)).statusCode).toBe(403)
+    const after = (await t.as('badges@example.com', 'POST', '/api/inventory/award', body)).json()
+    expect(after.ready).toEqual([])
+    expect(after.waiting.some((w: { name: string; badgeId: string }) => w.name === 'Kim K' && w.badgeId === 'campingskills1')).toBe(true)
+    const chart = (await t.as('basic@example.com', 'GET', '/api/reports/wallchart')).json()
+    expect(chart.skills).toEqual(['Camping Skills'])
+    expect(chart.youth.filter((y: { name: string }) => ['Kim K', 'Lee L'].includes(y.name)).map((y: { name: string; stages: number[] }) => [y.name, y.stages])).toEqual([['Kim K', [1]], ['Lee L', [0]]])
   })
 })

@@ -6,6 +6,7 @@ import { forgetFile, lastFile, saveFile } from '../lib/download'
 import { markup } from '../lib/markup'
 import { day, when } from '../lib/dates'
 import { useSession } from '../stores/session'
+import { UiButton, UiCheck, UiInput, UiNotice, UiPageHeading, UiTag, UiTextarea, ask } from '../ui'
 
 const props = defineProps<{ id: number }>()
 const session = useSession()
@@ -124,8 +125,8 @@ async function run(action: () => Promise<ActivityFormView>) {
   }
   busy.value = false
 }
-const save = () => {
-  if (locked.value && !confirm('Changing it makes it a draft again, to be submitted and approved again. Go ahead?')) return
+const save = async () => {
+  if (locked.value && !(await ask({ title: 'Change the form?', body: 'Changing it makes it a draft again, to be submitted and approved again.', yes: 'Change it' }))) return
   const { checklist, notApplicable, risk, program, transportation, leaderInCharge, needsConsent, emergencyContact, international, tripSummary, tourPermit, twoScouter } = f.value
   return run(() => api.saveForm(props.id, { checklist, notApplicable, risk, program, transportation, leaderInCharge, needsConsent, emergencyContact, international, tripSummary, tourPermit, twoScouter }))
 }
@@ -162,61 +163,61 @@ const inCharge = computed(() => view.value?.attendees.find((a) => a.memberId ===
 
 <template>
   <p class="no-print"><RouterLink :to="`/events/${id}`">← {{ event?.title ?? 'Event' }}</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <template v-if="view && event">
-    <div class="heading">
-      <h1>Adventure Application Form <span v-if="view.form" class="tag">{{ FORM_STATUS_LABELS[view.form.status] }}</span></h1>
+    <UiPageHeading title="Adventure Application Form">
       <span class="no-print row tight">
-        <button v-if="view.form && !editing" type="button" class="link" @click="print">Print</button>
-        <button v-if="view.may.edit && !editing && view.form" type="button" @click="startEditing">Edit</button>
+        <UiButton v-if="view.form && !editing" variant="link" @click="print">Print</UiButton>
+        <UiButton v-if="view.may.edit && !editing && view.form" @click="startEditing">Edit</UiButton>
       </span>
-    </div>
+      <template #tags><UiTag v-if="view.form">{{ FORM_STATUS_LABELS[view.form.status] }}</UiTag></template>
+    </UiPageHeading>
     <p class="quiet">
       <template v-if="headingLine">{{ headingLine }}</template><template v-else-if="view.may.troop">Troop details are not set.</template>
-      <button v-if="view.may.troop && !editingTroop" type="button" class="link no-print" @click="editTroop">{{ headingLine ? 'Change' : 'Set them' }}</button>
+      <UiButton v-if="view.may.troop && !editingTroop" variant="link" class="no-print" @click="editTroop">{{ headingLine ? 'Change' : 'Set them' }}</UiButton>
     </p>
     <form v-if="editingTroop" class="form row no-print" @submit.prevent="saveTroop">
-      <label>Group<input v-model="troop.group" maxlength="120" /></label>
-      <label>Section<input v-model="troop.section" maxlength="120" /></label>
-      <label>Area<input v-model="troop.area" maxlength="120" /></label>
-      <label>Council<input v-model="troop.council" maxlength="120" /></label>
-      <button type="submit">Save</button>
-      <button type="button" class="link" @click="editingTroop = false">Cancel</button>
+      <UiInput v-model="troop.group" maxlength="120" label="Group" :required="false" />
+      <UiInput v-model="troop.section" maxlength="120" label="Section" :required="false" />
+      <UiInput v-model="troop.area" maxlength="120" label="Area" :required="false" />
+      <UiInput v-model="troop.council" maxlength="120" label="Council" :required="false" />
+      <UiButton type="submit">Save</UiButton>
+      <UiButton variant="link" @click="editingTroop = false">Cancel</UiButton>
     </form>
     <dl class="facts">
       <dt>Adventure</dt><dd>{{ view.event.title }}</dd>
       <dt>Adventure dates</dt><dd>{{ when(view.event.startsAt, view.event.endsAt, view.event.allDay) }}</dd>
       <dt>Location</dt><dd>{{ view.event.location || '—' }}</dd>
     </dl>
-    <p v-if="view.eventChanged" class="problem">The event's date or place has changed since this form was submitted. Edit the form to submit it again.</p>
+    <UiNotice v-if="view.eventChanged" tone="problem">The event's date or place has changed since this form was submitted. Edit the form to submit it again.</UiNotice>
 
     <form v-if="editing" class="form" @submit.prevent="save">
-      <p v-if="marking" class="notice">What is still needed is marked in red. The marks clear as you fill things in.</p>
-      <p v-if="filled" class="notice">
+      <UiNotice v-if="marking" tone="info">What is still needed is marked in red. The marks clear as you fill things in.</UiNotice>
+      <UiNotice v-if="filled" tone="info">
         <template v-if="filledIn.length">Filled in for you: {{ filledIn.join(', ') }}. Check them over.</template><template v-else>Nothing could be filled in from the event.</template>
         <template v-if="planEmpty"> The emergency response plan is empty: <RouterLink :to="`/events/${id}/plan?then=form`">fill it in</RouterLink> first (hospital, risks) and those checklist items are ticked for you.</template>
-      </p>
+      </UiNotice>
       <div class="row">
         <label v-if="leaders.length" :class="{ needed: need.leader }">Scouter in charge
-          <select v-model="f.leaderInCharge"><option :value="null"></option><option v-for="l in leaders" :key="l.id" :value="l.id">{{ l.firstName }} {{ l.lastName }}</option></select>
+          <select class="ui-input" v-model="f.leaderInCharge"><option :value="null"></option><option v-for="l in leaders" :key="l.id" :value="l.id">{{ l.firstName }} {{ l.lastName }}</option></select>
         </label>
         <div :class="{ needed: need.risk }">
           <span class="label">Risk category</span>
-          <div class="segmented" role="radiogroup" aria-label="Risk category">
+          <div class="ui-segmented" role="radiogroup" aria-label="Risk category">
             <label v-for="(label, key) in RISK_LABELS" :key="key" :class="{ on: f.risk === key }"><input v-model="f.risk" type="radio" :value="key" />{{ label }}</label>
           </div>
         </div>
-        <label class="check"><input v-model="f.needsConsent" type="checkbox" :disabled="f.risk === 'high'" /> Consent forms from parents</label>
+        <label class="ui-check"><input v-model="f.needsConsent" type="checkbox" :disabled="f.risk === 'high'" /><span>Consent forms from parents</span></label>
       </div>
       <p v-if="view.suggested && view.suggested.nights" class="quiet small">{{ view.suggested.nights }} {{ view.suggested.nights === 1 ? 'night' : 'nights' }}: {{ view.suggested.nights >= 3 ? 'three nights or more is the highest category, and needs consent forms' : 'an overnight is at least the middle category' }}.</p>
-      <label :class="{ needed: need.program }">Program<textarea v-model="f.program" rows="6" maxlength="20000" /></label>
-      <label>Transportation<textarea v-model="f.transportation" rows="2" maxlength="2000" /></label>
-      <label :class="{ needed: need.contact }">Emergency contact at home <span class="quiet small">name and phone of someone not on the trip</span><input v-model="f.emergencyContact" maxlength="300" /></label>
+      <label :class="{ needed: need.program }">Program<textarea class="ui-input" v-model="f.program" rows="6" maxlength="20000" /></label>
+      <UiTextarea v-model="f.transportation" :rows="2" maxlength="2000" label="Transportation" :required="false" />
+      <label :class="{ needed: need.contact }">Emergency contact at home <span class="quiet small">name and phone of someone not on the trip</span><input class="ui-input" v-model="f.emergencyContact" maxlength="300" /></label>
       <label class="check" :class="{ needed: need.two }"><input v-model="f.twoScouter" type="checkbox" /> Two Scouters will be present at all times <span class="quiet small">{{ leadersGoing }} {{ leadersGoing === 1 ? 'leader has' : 'leaders have' }} said yes so far</span></label>
-      <label class="check"><input v-model="f.international" type="checkbox" /> This trip leaves Canada</label>
+      <UiCheck v-model="f.international">This trip leaves Canada</UiCheck>
       <template v-if="f.international">
-        <label :class="{ needed: need.trip }">Summary of the trip<textarea v-model="f.tripSummary" rows="3" maxlength="5000" /></label>
-        <label class="check"><input v-model="f.tourPermit" type="checkbox" /> Longer than 3 nights or more than 500 km from home (needs a tour permit)</label>
+        <label :class="{ needed: need.trip }">Summary of the trip<textarea class="ui-input" v-model="f.tripSummary" rows="3" maxlength="5000" /></label>
+        <UiCheck v-model="f.tourPermit">Longer than 3 nights or more than 500 km from home (needs a tour permit)</UiCheck>
       </template>
       <fieldset class="checklist">
         <legend>Checklist <span class="count">{{ answered }} of {{ TO_ANSWER.length }}</span></legend>
@@ -224,24 +225,24 @@ const inCharge = computed(() => view.value?.attendees.find((a) => a.memberId ===
         <template v-for="[name, keys] in ACTIVITY_CHECKLIST_GROUPS" :key="name">
           <div class="check-head">
             <h3 class="check-group">{{ name }}</h3>
-            <button v-if="openIn(keys)" type="button" class="soft small" @click="tickAll(keys)">All of these are in place</button>
+            <UiButton v-if="openIn(keys)" variant="soft" class="small" @click="tickAll(keys)">All of these are in place</UiButton>
             <span v-else class="quiet small">✓ Done</span>
           </div>
           <div v-for="key in keys" :key="key" class="check-row" :class="{ out: isOut(key), needed: needTick(key) }">
             <p v-if="BY_TRACKER.has(key)" class="check auto"><span class="tick">→</span> <span>{{ LABEL.get(key) }}<span class="why"> Happens when you submit: nothing to tick.</span></span></p>
             <label v-else class="check"><input v-model="f.checklist" type="checkbox" :value="key" :disabled="isOut(key)" @change="delete why[key]" /> <span>{{ LABEL.get(key) }}<span v-if="why[key]" class="why"> {{ why[key] }}</span><span v-if="isOut(key)" class="why"> Does not apply.</span></span></label>
-            <button v-if="MAY_NOT_APPLY.has(key)" type="button" class="link small" @click="setOut(key, !isOut(key))">{{ isOut(key) ? 'It applies' : 'Does not apply' }}</button>
+            <UiButton v-if="MAY_NOT_APPLY.has(key)" variant="link" class="small" @click="setOut(key, !isOut(key))">{{ isOut(key) ? 'It applies' : 'Does not apply' }}</UiButton>
           </div>
         </template>
       </fieldset>
       <div class="row">
-        <button type="submit" :disabled="busy">Save</button>
-        <button v-if="view.form" type="button" class="link" @click="editing = false">Cancel</button>
+        <UiButton type="submit" :disabled="busy">Save</UiButton>
+        <UiButton v-if="view.form" variant="link" @click="editing = false">Cancel</UiButton>
       </div>
     </form>
 
     <template v-else-if="view.form">
-      <p v-if="view.form.status === 'returned'" class="problem">{{ view.form.decided?.note }}</p>
+      <UiNotice v-if="view.form.status === 'returned'" tone="problem">{{ view.form.decided?.note }}</UiNotice>
       <dl class="facts">
         <dt>Expected attendance</dt><dd>{{ youthGoing }} youth, {{ leadersGoing }} {{ leadersGoing === 1 ? 'Scouter' : 'Scouters' }}<template v-if="helpers.length">, {{ helpers.length }} {{ helpers.length === 1 ? 'helper' : 'helpers' }}</template></dd>
         <dt>Scouter in charge</dt><dd>{{ view.form.leaderInCharge?.name ?? '—' }}<span v-if="inCharge?.membershipNumber" class="quiet"> · Membership # {{ inCharge.membershipNumber }}</span></dd>
@@ -274,8 +275,8 @@ const inCharge = computed(() => view.value?.attendees.find((a) => a.memberId ===
       <h2>Emergency planning</h2>
       <ul class="plain-checks"><li v-for="key in group('Emergency planning')" :key="key" :class="{ quiet: !ticked(key) }"><span class="tick">{{ ticked(key) ? '✓' : out(key) ? '–' : '○' }}</span>{{ LABEL.get(key) }}<span v-if="out(key)"> · does not apply</span></li></ul>
       <dl class="facts"><dt>Emergency contact at home</dt><dd>{{ view.form.emergencyContact || '—' }}</dd></dl>
-      <p v-if="lastFile" class="notice no-print" role="status">Saved to your downloads as <strong>{{ lastFile.name }}</strong>. Cannot find it? <a :href="lastFile.url" target="_blank" rel="noopener">Open it here</a>.</p>
-      <p class="no-print"><button type="button" class="soft" :disabled="busy" @click="plan">Emergency response plan (PDF)</button> <RouterLink v-if="view.may.edit" :to="`/events/${id}/plan?then=form`" class="button soft">Edit the plan</RouterLink> <span class="quiet small">The PDF is the copy for approval: the plan without the families' contacts or health details.<template v-if="session.may('private')"> The <RouterLink :to="`/events/${id}/emergency`">leaders' copy with contacts</RouterLink> is separate.</template></span></p>
+      <UiNotice v-if="lastFile" tone="info" class="no-print">Saved to your downloads as <strong>{{ lastFile.name }}</strong>. Cannot find it? <a :href="lastFile.url" target="_blank" rel="noopener">Open it here</a>.</UiNotice>
+      <p class="no-print"><UiButton variant="soft" :disabled="busy" @click="plan">Emergency response plan (PDF)</UiButton> <UiButton variant="soft" v-if="view.may.edit" :to="`/events/${id}/plan?then=form`">Edit the plan</UiButton> <span class="quiet small">The PDF is the copy for approval: the plan without the families' contacts or health details.<template v-if="session.may('private')"> The <RouterLink :to="`/events/${id}/emergency`">leaders' copy with contacts</RouterLink> is separate.</template></span></p>
 
       <h2>Description of program</h2>
       <div class="prose form-text" v-html="markup(view.form.program || '—')" />
@@ -319,21 +320,21 @@ const inCharge = computed(() => view.value?.attendees.find((a) => a.memberId ===
         <template v-if="view.missing.length">
           <strong>Not ready to submit yet. Still needed:</strong>
           <ul><li v-for="m in view.missing" :key="m">{{ m }}</li></ul>
-          <button type="button" :disabled="busy" @click="fillIn">Fill these in</button>
+          <UiButton :disabled="busy" @click="fillIn">Fill these in</UiButton>
         </template>
         <template v-else>
           <strong>✓ Everything is filled in.</strong>
           <p class="quiet small">Submitting signs it with your name and sends it to the Group Commissioner for approval.</p>
-          <button type="button" :disabled="busy" @click="submit">Sign and submit for approval</button>
+          <UiButton :disabled="busy" @click="submit">Sign and submit for approval</UiButton>
         </template>
-        <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+        <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
       </div>
       <div v-if="view.may.decide" class="decision no-print">
         <p v-if="session.me?.role === 'committee'" class="quiet">The Group Commissioner approves this form. Sign it in their place only when they are away: your name is recorded as signing for them.</p>
-        <label>Note<input v-model="note" maxlength="2000" /></label>
+        <UiInput v-model="note" maxlength="2000" label="Note" :required="false" />
         <div class="row">
-          <button type="button" :disabled="busy" @click="decide(true)">Approve</button>
-          <button type="button" class="link" :disabled="busy" @click="decide(false)">Send back</button>
+          <UiButton :disabled="busy" @click="decide(true)">Approve</UiButton>
+          <UiButton variant="link" :disabled="busy" @click="decide(false)">Send back</UiButton>
         </div>
       </div>
     </template>

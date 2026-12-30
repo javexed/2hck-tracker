@@ -7,7 +7,7 @@ let kim: number, lee: number
 beforeAll(async () => {
   t = await setup('lists', { messaging: 'test' })
   await t.person('msg@example.com', 'leader', ['basic', 'messages'])
-  await t.person('basic@example.com', 'leader', ['basic'])
+  await t.person('basic@example.com', 'committee', ['basic']) // a leader has every leader's permission; a committee member only what is ticked
   const m = await t.db.insertInto('member').values([{ first_name: 'Kim', last_name: 'K', kind: 'youth', role: 'scout' }, { first_name: 'Lee', last_name: 'L', kind: 'youth', role: 'scout' }]).returning('id').execute()
   ;[kim, lee] = [m[0]!.id, m[1]!.id]
   await t.db.insertInto('member_viewer').values({ member_id: kim, email: 'mum@example.com' }).execute()

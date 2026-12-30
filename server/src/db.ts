@@ -62,8 +62,71 @@ export interface MemberTable {
   photo: Generated<Buffer | null>
   st_person_id: string | null
   section_id: Generated<number>
+  uniform_size: Generated<string>
+  registration_status: string | null
+  registration_year: string | null
+  renewed_next_year: boolean | null
+  registration_seen_on: ColumnType<string | null, string | null | undefined, string | null>
   created_at: ColumnType<Date, never, never>
   updated_at: ColumnType<Date, never, Date>
+}
+export interface PushKeyTable { only_one: Generated<boolean>; public_key: string; secret: Buffer }
+export interface PushSubscriptionTable { id: Generated<number>; email: string; endpoint: string; keys: Buffer; device: Generated<string>; created_at: Generated<Date> }
+export interface PushQueueTable {
+  id: Generated<number>
+  email: string
+  title: string
+  body: Generated<string>
+  url: Generated<string>
+  not_before: Generated<Date | null>
+  status: Generated<'queued' | 'sent' | 'failed' | 'test'>
+  error: Generated<string>
+  at: Generated<Date>
+}
+export interface TaskTable {
+  id: Generated<number>; section_id: number; title: string; notes: Generated<string>; who: Generated<string>
+  due_on: ColumnType<string | null, string | null | undefined, string | null>
+  status: Generated<'todo' | 'doing' | 'done'>; event_id: number | null; created_by: Generated<string>; created_at: Generated<Date>; done_at: Generated<Date | null>
+}
+export interface CampfireTable {
+  id: Generated<number>; section_id: number; title: string; event_id: number | null
+  held_on: ColumnType<string | null, string | null | undefined, string | null>
+  notes: Generated<string>; items: ColumnType<unknown, string, string>; created_by: Generated<string>; updated_at: Generated<Date>
+}
+export interface ActivityIdeaTable {
+  id: Generated<number>; title: string; description: Generated<string>; area: Generated<string>; minutes: number | null
+  place: Generated<'indoor' | 'outdoor' | 'either'>; materials: Generated<string>; added_by: Generated<string>; starter: Generated<boolean>; created_at: Generated<Date>
+}
+export interface BadgeHiddenTable { section_id: number; badge_id: string }
+export interface LedgerEntryTable {
+  id: Generated<number>; section_id: number; on_day: string; kind: 'in' | 'out'; cents: number; category: Generated<string>; description: Generated<string>
+  event_id: number | null; file_id: Generated<number | null>; file_name: Generated<string>; bank_ref: Generated<string | null>; reconciled: Generated<boolean>
+  claimed_by_person: Generated<number | null>; claimed_by: Generated<string>; settled: Generated<boolean>; added_by: Generated<string>; created_at: Generated<Date>
+}
+export interface BudgetLineTable { section_id: number; year: string; kind: 'in' | 'out'; category: string; cents: number }
+export interface ServicePinTable { member_id: number; years: number; given_on: ColumnType<string, string | undefined, string>; given_by: Generated<string> }
+export interface MyScoutsLoginTable {
+  id: Generated<number>
+  secret: Buffer
+  saved_by: string
+  saved_at: Generated<Date>
+  last_run_at: Date | null
+  last_ok: boolean | null
+  last_says: Generated<string>
+  paused: Generated<boolean>
+}
+export interface WaitlistTable {
+  id: Generated<number>
+  section_id: number
+  first_name: string
+  last_name: Generated<string>
+  birthdate: ColumnType<string | null, string | null | undefined, string | null>
+  contact: Buffer | null
+  notes: Generated<string>
+  asked_on: ColumnType<string, string | undefined, string>
+  status: Generated<'waiting' | 'offered' | 'joined'>
+  member_id: number | null
+  updated_at: Generated<Date>
 }
 export interface MemberEmailTable {
   member_id: number
@@ -167,7 +230,20 @@ export interface MemberQualificationTable {
   notes: Generated<string>
   updated_by: Generated<string>
   updated_at: Generated<Date>
-  source: Generated<'tracker' | 'scoutstracker'>
+  source: Generated<'tracker' | 'scoutstracker' | 'myscouts'>
+}
+export interface MyScoutsDecisionTable {
+  id: Generated<number>
+  kind: 'tracker_only' | 'myscouts_only' | 'not_active'
+  key: string
+  member_id: number | null
+  section_id: number | null
+  name: string
+  detail: ColumnType<Record<string, unknown>, string | undefined, string>
+  decided: 'done' | 'left' | null
+  decided_by: Generated<string>
+  decided_at: Date | null
+  seen_at: Generated<Date>
 }
 export interface MemberListTable { id: Generated<number>; section_id: Generated<number>; name: string; created_at: Generated<Date> }
 export interface MemberListMemberTable { list_id: number; member_id: number }
@@ -221,6 +297,8 @@ export interface EventTable {
   signups_open: Generated<boolean>
   requirement_ids: Generated<string[]>
   leaders_only: Generated<boolean>
+  /** For adults: parents and Scouters answer for themselves; youth do not see it. */
+  adults_only: Generated<boolean>
   first_aiders: Generated<string>
   hospital: Generated<string>
   meeting_point: Generated<string>
@@ -233,6 +311,14 @@ export interface EventTable {
   risks: ColumnType<{ risk: string; plan: string; lead: string }[], string | undefined, string>
   guests_allowed: Generated<boolean>
   no_attendance: Generated<boolean>
+  risk_tier: Generated<'' | 'green' | 'yellow' | 'red'>
+  series_id: string | null
+  shift_hours_count: Generated<boolean>
+  ask_again_days: ColumnType<number | null, number | null | undefined, number | null>
+  remind_going: Generated<boolean>
+  asked_again_at: ColumnType<Date | null, Date | null | undefined, Date | null>
+  reminded_at: ColumnType<Date | null, Date | null | undefined, Date | null>
+  roll_done_at: ColumnType<Date | null, Date | null | undefined, Date | null>
   areas: Generated<string[]>
   led_by: Generated<'' | 'youth' | 'shared' | 'scouter'>
   lead: Generated<string>
@@ -269,11 +355,29 @@ export interface EventSignupTable {
   recorded_by: Generated<string>
   source: Generated<'tracker' | 'scoutstracker'>
 }
+export interface EventShiftTable {
+  id: Generated<number>
+  event_id: number
+  title: string
+  /** Both empty for a slot with no time (something to bring, a job). */
+  starts_at: Date | null
+  ends_at: Date | null
+  wanted: Generated<number>
+  audience: Generated<'anyone' | 'youth' | 'adults'>
+}
+export interface EventShiftSignupTable {
+  shift_id: number
+  member_id: number
+  note: Generated<string>
+  created_at: Generated<Date>
+}
 export interface EventAttendanceTable {
   st_section: number | null
   event_id: number
   member_id: number
   source: Generated<'tracker' | 'scoutstracker'>
+  arrived_at: ColumnType<Date | null, Date | null | undefined, Date | null>
+  left_at: ColumnType<Date | null, Date | null | undefined, Date | null>
 }
 export interface EventCostOverrideTable {
   st_section: number | null
@@ -300,7 +404,8 @@ export interface PaymentTable {
 }
 export interface FundraiserTable { id: Generated<number>; section_id: number; name: string; on_day: string; total_cents: number; recorded_by: Generated<string>; recorded_by_person: number | null; created_at: Generated<Date> }
 export interface RecordTable { id: Generated<number>; section_id: number; kind: 'agenda' | 'minutes' | 'financial' | 'planning' | 'resource' | 'other'; title: string; on_day: string; file_id: number; file_name: string; audience: Generated<'leaders' | 'committee'>; added_by: Generated<string>; created_at: Generated<Date> }
-export interface EquipmentTable { id: Generated<number>; section_id: number; name: string; quantity: Generated<number>; condition: Generated<'good' | 'fair' | 'repair' | 'retired'>; location: Generated<string>; notes: Generated<string>; updated_by: Generated<string>; updated_at: Generated<Date> }
+export interface EquipmentTable { id: Generated<number>; section_id: number; name: string; quantity: Generated<number>; condition: Generated<'good' | 'fair' | 'repair' | 'retired'>; location: Generated<string>; notes: Generated<string>; in_seacan: Generated<boolean>; updated_by: Generated<string>; updated_at: Generated<Date> }
+export interface EquipmentLoanTable { id: Generated<number>; equipment_id: number; section_id: number; quantity: number; purpose: Generated<string>; due_on: string | null; taken_by: Generated<string>; taken_at: Generated<Date>; returned_at: Date | null; returned_by: Generated<string>; return_note: Generated<string> }
 /** What a form said when it was submitted (activity_form.snapshot). */
 export interface FormSnapshot {
   event: { title: string; startsAt: string; endsAt: string | null; allDay: boolean; location: string }
@@ -359,6 +464,9 @@ export interface ConsentFormTable {
 export interface ContactPreferenceTable {
   email: string
   sms: Generated<'none' | 'urgent' | 'all'>
+  reminders: Generated<'on' | 'email' | 'off'>
+  digest: Generated<boolean>
+  quiet: Generated<boolean>
   phone: Buffer | null
   consent_at: Date | null
   updated_at: Generated<Date>
@@ -403,12 +511,16 @@ export interface WireTable {
   provider_id: Generated<string>
   error: Generated<string>
   attempts: Generated<number>
+  not_before: Generated<Date | null>
+  digest: Generated<boolean>
   at: Generated<Date>
 }
 export interface SmsAskTable {
   id: Generated<number>
   email: string
-  member_id: number
+  /** Null while a question to an adult about themself waits: see self. */
+  member_id: number | null
+  self: Generated<boolean>
   event_id: number
   message_id: number | null
   state: Generated<'waiting' | 'asked' | 'answered' | 'dropped'>
@@ -535,6 +647,11 @@ export interface Database {
   fundraiser: FundraiserTable
   record: RecordTable
   equipment: EquipmentTable
+  equipment_loan: EquipmentLoanTable
+  payment_account: { section_id: number; square_on: Generated<boolean>; square_env: Generated<'production' | 'sandbox'>; square_token: Buffer | null; square_location: Generated<string>; etransfer_email: Generated<string>; etransfer_note: Generated<string>; fee_bp: Generated<number>; fee_fixed_cents: Generated<number>; updated_by: Generated<string>; updated_at: Generated<Date> }
+  payment_link: { id: Generated<number>; section_id: number; member_id: number; cents: number; charge_cents: number; gone: Generated<boolean>; square_link_id: string; square_order_id: string; url: string; status: Generated<'open' | 'paid' | 'cancelled'>; payment_id: number | null; fee_cents: Generated<number>; created_by: Generated<string>; created_at: Generated<Date>; checked_at: Date | null }
+  etransfer_notice: { id: Generated<number>; section_id: number; member_id: number; cents: number; said_by: Generated<string>; said_at: Generated<Date>; status: Generated<'waiting' | 'received' | 'not_received'>; payment_id: number | null; settled_by: Generated<string>; settled_at: Date | null }
+  try_step: { person_id: number; step: string; note: Generated<string>; done_at: Generated<Date> }
   event_st_alias: EventStAliasTable
   section: SectionTable
   member_section: MemberSectionTable
@@ -560,6 +677,8 @@ export interface Database {
   payment: PaymentTable
   event: EventTable
   event_signup: EventSignupTable
+  event_shift: EventShiftTable
+  event_shift_signup: EventShiftSignupTable
   event_attendance: EventAttendanceTable
   requirement_mark: RequirementMarkTable
   badge_award: BadgeAwardTable
@@ -570,6 +689,7 @@ export interface Database {
   message_template: MessageTemplateTable
   qualification: QualificationTable
   member_qualification: MemberQualificationTable
+  myscouts_decision: MyScoutsDecisionTable
   file: FileTable
   event_file: EventFileTable
   tally_entry: TallyEntryTable
@@ -578,6 +698,18 @@ export interface Database {
   requirement: RequirementTable
   patrol: PatrolTable
   member: MemberTable
+  waitlist: WaitlistTable
+  myscouts_login: MyScoutsLoginTable
+  service_pin: ServicePinTable
+  ledger_entry: LedgerEntryTable
+  badge_hidden: BadgeHiddenTable
+  budget_line: BudgetLineTable
+  task: TaskTable
+  campfire: CampfireTable
+  activity_idea: ActivityIdeaTable
+  push_key: PushKeyTable
+  push_subscription: PushSubscriptionTable
+  push_queue: PushQueueTable
   member_email: MemberEmailTable
   member_viewer: MemberViewerTable
   person: PersonTable

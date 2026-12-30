@@ -21,7 +21,7 @@ const DEV_EMAIL = env.NODE_ENV === 'production' ? '' : env.DEV_EMAIL || ''
 const TEAM = DEV_EMAIL ? '' : need('ACCESS_TEAM_DOMAIN')
 // Reached under /studio/ on the tracker's own address and on the preview's: the sign-in is that site's, so either audience is right.
 const AUDS = DEV_EMAIL ? [] : need('STUDIO_ACCESS_AUDS').split(',').map((a) => a.trim()).filter(Boolean)
-// On the real tracker's address the studio is only for those who administer it: the tracker itself is asked.
+// On the real tracker's address the studio is only for those who administer it and for testers: the tracker itself is asked.
 // The preview's own sign-in list is short and stays the gate there.
 const LIVE_AUD = DEV_EMAIL ? '' : need('STUDIO_LIVE_AUD')
 const ASK_TRACKER = DEV_EMAIL ? '' : need('TRACKER_INSIDE_URL')
@@ -61,7 +61,7 @@ async function administers(email, token) {
     const r = await fetch(`${ASK_TRACKER}/api/me`, { headers: { 'cf-access-jwt-assertion': token }, signal: AbortSignal.timeout(5000) })
     if (r.status >= 500) return null
     const me = r.ok ? await r.json() : null
-    const ok = !!me && Array.isArray(me.permissions) && me.permissions.includes('administer')
+    const ok = !!me && Array.isArray(me.permissions) && (me.permissions.includes('administer') || me.permissions.includes('tester'))
     allowed.set(email, { at: Date.now(), ok })
     return ok
   } catch { return null }
@@ -130,7 +130,7 @@ createServer(async (req, res) => {
     const who = await whoIs(req)
     if (!who) return send(res, 401, { error: 'not signed in' })
     if (who === 'no' || who === 'later') {
-      const why = who === 'no' ? 'The studio is for the people who administer the tracker.' : 'The studio could not check your access just now. Try again in a minute.'
+      const why = who === 'no' ? 'The studio is for the people who administer or test the tracker.' : 'The studio could not check your access just now. Try again in a minute.'
       if (req.method === 'GET' && url.pathname === '/') return send(res, who === 'no' ? 403 : 503, `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Studio</title><body style="font: 16px system-ui, sans-serif; margin: 3rem auto; max-width: 30rem; padding: 0 1rem"><p>${why}</p><p><a href="/">Back to the tracker</a></p>`, 'text/html; charset=utf-8')
       return send(res, who === 'no' ? 403 : 503, { error: why })
     }

@@ -37,9 +37,9 @@ settings help when trying things: `MESSAGING=test` keeps every email and text in
 the tracker's test centre instead of sending it, and `VIEW_AS=on` shows a switch
 for looking at the pages as a parent, a youth or another role.
 
-A new tracker has no badges. The badge catalogue is not part of this repository:
-it is loaded by `server/src/import/catalogue.ts` from a `tables.json` and a folder
-of pictures that you supply.
+A new tracker has no badges: the badge catalogue is not part of this repository.
+A group that uses ScoutsTracker can bring its own records over, catalogue
+included: see [docs/importing-from-scoutstracker.md](docs/importing-from-scoutstracker.md). Registrations and training can be read from MyScouts: see [docs/importing-from-myscouts.md](docs/importing-from-myscouts.md).
 
 ## Sign-in
 

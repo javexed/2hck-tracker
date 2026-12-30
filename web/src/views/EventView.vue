@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { UiButton, UiNotice, UiPageHeading, UiTag } from '../ui'
+import { UiButton, UiField, UiInput, UiNotice, UiPageHeading, UiTag, UiTextarea } from '../ui'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { EventDetail } from 'shared'
+import EventShifts from '../components/EventShifts.vue'
 import { api, problemText } from '../api'
 import { markup } from '../lib/markup'
 import { FORM_STATUS_LABELS, LED_BY, PROGRAM_AREAS, type Answer, type ConsentList, type EventFees, type EventSignoffs } from 'shared'
@@ -15,6 +16,8 @@ import { toast } from '../lib/toast'
 
 const props = defineProps<{ id: number }>()
 const event = ref<EventDetail | null>(null)
+const RISK_WORD = { green: 'Green', yellow: 'Yellow', red: 'Red' } as const
+const RISK_TONE = { green: 'ok', yellow: 'warn', red: 'problem' } as const
 const problem = ref('')
 const busy = ref(false)
 const load = async () => {
@@ -63,6 +66,15 @@ const planParts = computed(() => {
   return [e.hospital && 'hospital', e.risks.length && `${e.risks.length} ${e.risks.length === 1 ? 'risk' : 'risks'}`, (e.firstAiders || e.firstAidersGoing) && 'first aiders', e.meetingPoint && 'meeting point', e.evacuation && 'evacuation'].filter(Boolean) as string[]
 })
 const planStarted = computed(() => planParts.value.length > 0)
+// A regular meeting needs neither the plan nor the application form, unless it is marked yellow or red risk.
+// One already filled in still shows. First aiders who are merely going do not count as a plan.
+const routine = computed(() => event.value?.kind === 'Meeting' && event.value.riskTier !== 'yellow' && event.value.riskTier !== 'red')
+const showPlan = computed(() => {
+  const e = event.value
+  return !!e?.may.edit && (!routine.value || !!(e.hospital || e.risks.length || e.firstAiders || e.meetingPoint || e.evacuation))
+})
+const showForm = computed(() => formStatus.value !== undefined && (!routine.value || !!formStatus.value))
+const showContacts = computed(() => !!event.value?.people && session.may('private'))
 // The camp plan is offered where there is one, and on camps and anything overnight: to leaders to start it, to scouts to suggest.
 const showCamp = computed(() => {
   const e = event.value
@@ -131,6 +143,7 @@ const bulkReqs = ref(new Set<string>())
 const bulkPeople = ref(new Set<number>())
 const bulkNotes = ref('')
 const bulkResult = ref('')
+const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 const came = computed(() => (event.value?.people ?? []).filter((p) => p.attended && p.kind === 'youth'))
 const started = computed(() => !!event.value && new Date(event.value.startsAt).getTime() <= Date.now() && event.value.status !== 'cancelled')
 async function openBulk() {
@@ -192,7 +205,7 @@ const everyone = ref<{ id: number; name: string; kind: string }[]>([])
 const adding = ref({ memberId: 0, answer: 'yes' as Answer })
 async function startAdding() {
   const all = await api.members()
-  everyone.value = all.filter((m) => m.status === 'active' && (event.value?.leadersOnly ? m.kind !== 'youth' : true)).map((m) => ({ id: m.id, name: `${m.firstName} ${m.lastName}`.trim(), kind: m.kind }))
+  everyone.value = all.filter((m) => m.status === 'active' && (event.value?.leadersOnly || event.value?.adultsOnly ? m.kind !== 'youth' : true)).map((m) => ({ id: m.id, name: `${m.firstName} ${m.lastName}`.trim(), kind: m.kind }))
 }
 const notYet = computed(() => everyone.value.filter((m) => !(event.value?.people ?? []).some((p) => p.memberId === m.id && p.answer)))
 async function addAnswer() {
@@ -205,7 +218,7 @@ const groups = computed(() => {
   const people = event.value?.people ?? []
   const youth = people.filter((p) => p.kind === 'youth')
   const others = people.filter((p) => p.kind !== 'youth')
-  return [{ title: 'Youth', people: youth }, { title: event.value?.leadersOnly ? 'Who has answered' : 'Leaders and others', people: others }].filter((g) => g.people.length)
+  return [{ title: 'Youth', people: youth }, { title: event.value?.leadersOnly || event.value?.adultsOnly ? 'Who has answered' : 'Leaders and others', people: others }].filter((g) => g.people.length)
 })
 // The plan, and the review once it has started.
 const areaNames = computed(() => PROGRAM_AREAS.filter((a) => event.value?.areas.includes(a.id)).map((a) => a.name))
@@ -260,14 +273,14 @@ const badges = computed(() => {
   <UiNotice v-if="answered" tone="ok">{{ answered }}</UiNotice>
   <template v-if="event">
     <UiPageHeading :title="event.title" :back="{ to: '/calendar', label: 'Calendar' }">
-      <template #tags><UiTag v-if="event.status !== 'scheduled'" :tone="event.status === 'cancelled' ? 'neutral' : 'warn'">{{ event.status === 'cancelled' ? 'Cancelled' : 'Tentative' }}</UiTag><UiTag v-if="event.leadersOnly">Leaders only</UiTag></template>
+      <template #tags><UiTag v-if="event.status !== 'scheduled'" :tone="event.status === 'cancelled' ? 'neutral' : 'warn'">{{ event.status === 'cancelled' ? 'Cancelled' : 'Tentative' }}</UiTag><UiTag v-if="event.leadersOnly">Leaders only</UiTag><UiTag v-if="event.riskTier && event.may.edit" :tone="RISK_TONE[event.riskTier]">{{ RISK_WORD[event.riskTier] }} risk</UiTag></template>
       <UiButton v-if="session.sendsMessages && event.signupsOpen && !ended" variant="soft" :to="`/messages/new?event=${event.id}&invite=1`">Invite</UiButton>
       <UiButton v-if="session.sendsMessages" variant="soft" :to="`/messages/new?event=${event.id}`">Message</UiButton>
       <UiButton v-if="event.may.edit" :to="`/events/${event.id}/edit`">Edit</UiButton>
     </UiPageHeading>
     <p class="event-links no-print">
       <a :href="`/api/events/${event.id}/calendar.ics`">Add to my calendar</a>
-      <RouterLink v-if="event.people" :to="`/events/${event.id}/sheet`">Sign-up sheet</RouterLink>
+      <RouterLink v-if="event.people" :to="`/events/${event.id}/sheet`">Print who's going</RouterLink>
       <RouterLink v-if="event.may.edit" :to="`/events/new?from=${event.id}`">Duplicate</RouterLink>
     </p>
     <dl class="facts">
@@ -279,13 +292,13 @@ const badges = computed(() => {
       <template v-if="areaNames.length"><dt>Program Areas</dt><dd>{{ areaNames.join(' · ') }}</dd></template>
       <template v-if="ledBy"><dt>Planned by</dt><dd>{{ ledBy }}</dd></template>
       <template v-if="event.aims"><dt>Aim</dt><dd>{{ event.aims }}</dd></template>
-      <template v-if="adds && !event.leadersOnly"><dt>Counts as</dt><dd>{{ adds }} <span class="quiet">for each youth who comes</span></dd></template>
+      <template v-if="adds && !event.leadersOnly && !event.adultsOnly"><dt>Counts as</dt><dd>{{ adds }} <span class="quiet">for each youth who comes</span></dd></template>
       <template v-for="m in event.mine" :key="m.memberId">
         <dt>{{ m.firstName }}</dt>
         <dd>
           <AnswerButtons v-if="event.may.answer && !ended" :answer="m.answer" :name="m.firstName" :disabled="busy" @pick="answer(m.memberId, $event)" />
           <label v-if="event.may.answer && !ended && event.guestsAllowed && m.answer === 'yes'" class="guests">Guests
-            <select :value="m.guests" :disabled="busy" :aria-label="`Guests coming with ${m.firstName}`" @change="answer(m.memberId, 'yes', Number(($event.target as HTMLSelectElement).value))"><option v-for="n in 11" :key="n" :value="n - 1">{{ n - 1 }}</option></select>
+            <select class="ui-input" :value="m.guests" :disabled="busy" :aria-label="`Guests coming with ${m.firstName}`" @change="answer(m.memberId, 'yes', Number(($event.target as HTMLSelectElement).value))"><option v-for="n in 11" :key="n" :value="n - 1">{{ n - 1 }}</option></select>
             <span v-if="event.costGuestCents" class="quiet small">{{ dollars(event.costGuestCents) }} each</span>
           </label>
           <span v-else-if="m.guests && m.answer === 'yes'" class="quiet"> +{{ m.guests }} {{ m.guests === 1 ? 'guest' : 'guests' }}</span>
@@ -294,17 +307,18 @@ const badges = computed(() => {
       </template>
     </dl>
     <EventFiles :event-id="event.id" />
-    <section v-if="!event.noAttendance && (event.may.edit || formStatus !== undefined)" aria-label="Paperwork" class="paperwork no-print">
+    <section v-if="!event.noAttendance && (showPlan || showForm || showContacts)" aria-label="Paperwork" class="paperwork no-print">
       <h2>Paperwork</h2>
-      <div v-if="event.may.edit" class="paper">
+      <UiNotice v-if="event.may.edit && (event.riskTier === 'yellow' || event.riskTier === 'red') && !formStatus" tone="warn">This is a {{ RISK_WORD[event.riskTier].toLowerCase() }} risk event: it needs an Adventure Application Form and an emergency response plan before it goes ahead.</UiNotice>
+      <div v-if="showPlan" class="paper">
         <div><strong>Emergency response plan</strong><div class="quiet small">{{ planStatus }}</div></div>
         <UiButton variant="soft" :to="`/events/${event.id}/plan`">{{ planStarted ? 'Open' : 'Fill in' }}</UiButton>
       </div>
-      <div v-if="formStatus !== undefined" class="paper">
+      <div v-if="showForm" class="paper">
         <div><strong>Adventure Application Form</strong><div class="quiet small">{{ formStatus ? FORM_STATUS_LABELS[formStatus as keyof typeof FORM_STATUS_LABELS] : 'Not started' }}<template v-if="formMissing.length"> · still needed: {{ formMissing.join(', ') }}</template><template v-else-if="formStatus === 'draft' && event.may.edit"> · ready to submit</template></div></div>
         <UiButton variant="soft" v-if="formStatus || event.may.edit" :to="`/events/${event.id}/form`">{{ formStatus ? 'Open' : 'Start' }}</UiButton>
       </div>
-      <p v-if="event.people && session.may('private')" class="small"><RouterLink :to="`/events/${event.id}/emergency`">Contacts and health details of those going</RouterLink></p>
+      <p v-if="showContacts" class="small"><RouterLink :to="`/events/${event.id}/emergency`">Contacts and health details of those going</RouterLink></p>
     </section>
     <section v-if="showCamp" aria-label="Camp plan" class="paperwork no-print">
       <h2>Camp plan</h2>
@@ -357,10 +371,10 @@ const badges = computed(() => {
         <h3>Youth who came</h3>
         <ul class="roll">
           <li v-for="p in came" :key="p.memberId">
-            <label class="check"><input type="checkbox" :checked="bulkPeople.has(p.memberId)" @change="bulkPeople = toggle(bulkPeople, p.memberId)" /> {{ p.firstName }} {{ p.lastName }}</label>
+            <label class="ui-check"><input type="checkbox" :checked="bulkPeople.has(p.memberId)" @change="bulkPeople = toggle(bulkPeople, p.memberId)" /><span>{{ p.firstName }} {{ p.lastName }}</span></label>
           </li>
         </ul>
-        <label>Note<input v-model="bulkNotes" maxlength="500" /></label>
+        <UiInput v-model="bulkNotes" maxlength="500" label="Note" :required="false" />
         <div class="row">
           <UiButton :disabled="busy || !newCount" @click="signOffBulk">Sign off {{ newCount || '' }}</UiButton>
           <UiButton variant="link" @click="bulk = null">Cancel</UiButton>
@@ -375,20 +389,19 @@ const badges = computed(() => {
         <div class="choices faces" role="radiogroup" :aria-label="`${m.firstName}: how was it?`">
           <button v-for="n in 5" :key="n" type="button" class="choice" role="radio" :aria-checked="mineFor(m).rating === n" :aria-pressed="mineFor(m).rating === n" @click="mineFor(m).rating = n">{{ FACES[n] }}</button>
         </div>
-        <label>What went well?<input v-model="mineFor(m).wentWell" maxlength="500" /></label>
-        <label>What would you change next time?<input v-model="mineFor(m).change" maxlength="500" /></label>
+        <UiInput v-model="mineFor(m).wentWell" maxlength="500" label="What went well?" :required="false" />
+        <UiInput v-model="mineFor(m).change" maxlength="500" label="What would you change next time?" :required="false" />
         <div class="row"><UiButton type="submit" :disabled="busy || !mineFor(m).rating">{{ m.rating ? 'Save changes' : 'Send' }}</UiButton></div>
       </form>
     </section>
     <section v-if="event.may.review || event.review || event.reviews?.length" aria-label="Review">
-      <h2>Review</h2>
+      <h2 v-if="event.review || event.reviews?.length || troopReview !== null">Review</h2>
       <template v-if="troopReview === null">
         <div v-if="event.review" class="prose"><p class="pre">{{ event.review.text }}</p><p class="quiet small">{{ event.review.by }}<template v-if="event.review.at">, {{ day(event.review.at) }}</template></p></div>
-        <p v-else-if="event.may.review" class="quiet">What went well, what was hard, what to do differently: from the {{ session.words.unit }}'s own talk afterwards.</p>
-        <div v-if="event.may.review" class="row"><UiButton variant="soft" @click="troopReview = event.review?.text ?? ''">{{ event.review ? 'Change the review' : 'Write the troop review' }}</UiButton></div>
+        <div v-if="event.may.review" class="row no-print"><UiButton variant="soft" :class="{ small: !event.review }" @click="troopReview = event.review?.text ?? ''">{{ event.review ? 'Change the review' : 'Write the troop review' }}</UiButton></div>
       </template>
       <form v-else class="form" @submit.prevent="saveTroopReview">
-        <label>{{ session.names.unit }} review<textarea v-model="troopReview" rows="5" maxlength="4000" /></label>
+        <UiTextarea v-model="troopReview" :rows="5" maxlength="4000" :label="`${session.names.unit} review`" :required="false" />
         <div class="row"><UiButton type="submit" :disabled="busy">Save</UiButton><UiButton variant="link" @click="troopReview = null">Cancel</UiButton></div>
       </form>
       <template v-if="event.reviews?.length">
@@ -399,7 +412,11 @@ const badges = computed(() => {
         </ul>
       </template>
     </section>
-    <div v-if="event.may.attendance && !roll" class="row"><UiButton variant="soft" @click="takeAttendance">Take attendance</UiButton></div>
+    <EventShifts v-if="!event.noAttendance" :event-id="event.id" :starts-at="event.startsAt" :ends-at="event.endsAt" />
+    <div v-if="(event.may.door || event.may.attendance) && !roll" class="row no-print">
+      <UiButton v-if="event.may.door" :to="`/events/${event.id}/door`">Sign in and out</UiButton>
+      <UiButton v-if="event.may.attendance" variant="soft" @click="takeAttendance">Edit who came</UiButton>
+    </div>
     <section v-if="roll" aria-label="Attendance">
       <h2>Attendance <span class="count">{{ ticked.size }} here</span></h2>
       <ul class="roll">
@@ -423,7 +440,7 @@ const badges = computed(() => {
               <td><RouterLink :to="`/members/${p.memberId}`">{{ p.firstName }} {{ p.lastName }}</RouterLink></td>
               <td class="num">
                 <form v-if="pricing === p.memberId" class="inline" @submit.prevent="savePrice(p.memberId)">
-                  <input v-model="priceTyped" type="number" min="0" step="0.01" class="short" aria-label="Price" placeholder="event price" />
+                  <input v-model="priceTyped" type="number" min="0" step="0.01" class="ui-input short" aria-label="Price" placeholder="event price" />
                   <UiButton type="submit">Set</UiButton>
                 </form>
                 <UiButton v-else variant="link" :title="p.priceCents !== null ? 'Own price' : 'Change price'"
@@ -446,12 +463,8 @@ const badges = computed(() => {
     <section v-if="session.seesRoster && event.people && !roll" aria-label="Answer for someone">
       <div v-if="!everyone.length" class="row"><UiButton variant="soft" @click="startAdding">Answer for someone</UiButton></div>
       <form v-else class="row" @submit.prevent="addAnswer">
-        <label class="grow">Person
-          <select v-model.number="adding.memberId"><option :value="0" disabled>Choose…</option><option v-for="m in notYet" :key="m.id" :value="m.id">{{ m.name }}</option></select>
-        </label>
-        <label>Answer
-          <select v-model="adding.answer"><option value="yes">Going</option><option value="maybe">Maybe</option><option value="no">Not going</option></select>
-        </label>
+        <UiField v-slot="fl" label="Person"><select :id="fl.id" class="ui-input" v-model.number="adding.memberId"><option :value="0" disabled>Choose…</option><option v-for="m in notYet" :key="m.id" :value="m.id">{{ m.name }}</option></select></UiField>
+        <UiField v-slot="fl" label="Answer"><select :id="fl.id" class="ui-input" v-model="adding.answer"><option value="yes">Going</option><option value="maybe">Maybe</option><option value="no">Not going</option></select></UiField>
         <UiButton type="submit" :disabled="busy || !adding.memberId">Save</UiButton>
       </form>
     </section>
@@ -462,12 +475,12 @@ const badges = computed(() => {
           <tr v-for="p in g.people" :key="p.memberId">
             <td><RouterLink :to="`/members/${p.memberId}`">{{ p.firstName }} {{ p.lastName }}</RouterLink></td>
             <td>
-              <select v-if="session.seesRoster" :value="p.answer ?? ''" :disabled="busy" :aria-label="`Answer for ${p.firstName} ${p.lastName}`" @change="answer(p.memberId, (($event.target as HTMLSelectElement).value || null) as Answer | null)">
+              <select class="ui-input" v-if="session.seesRoster" :value="p.answer ?? ''" :disabled="busy" :aria-label="`Answer for ${p.firstName} ${p.lastName}`" @change="answer(p.memberId, (($event.target as HTMLSelectElement).value || null) as Answer | null)">
                 <option value="">No answer</option><option value="yes">Going</option><option value="maybe">Maybe</option><option value="no">Not going</option>
               </select>
               <template v-else>{{ p.answer ? ANSWER[p.answer] : '' }}</template><template v-if="p.guests"> +{{ p.guests }}</template>
             </td>
-            <td>{{ p.attended ? 'Came' : ended ? '—' : '' }}</td>
+            <td>{{ p.attended ? 'Came' : ended ? '—' : '' }}<div v-if="p.arrivedAt || p.leftAt" class="quiet small">{{ [p.arrivedAt ? `in ${clock(p.arrivedAt)}` : '', p.leftAt ? `out ${clock(p.leftAt)}` : ''].filter(Boolean).join(', ') }}</div></td>
           </tr>
         </tbody>
       </table>

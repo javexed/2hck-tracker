@@ -19,17 +19,23 @@ export const counterTotal = (tally: (requirementId: string) => number, counter: 
 /** Rewrites what this event adds: its numbers, for the youth marked as having come. */
 export async function syncEventCounts(db: Kysely<Database> | Transaction<Database>, eventId: number) {
   await db.deleteFrom('tally_entry').where('event_id', '=', eventId).where('auto', '=', true).execute()
-  const e = await db.selectFrom('event').select(['title', 'starts_at', 'status', 'nights', 'hikes', 'service_hours']).where('id', '=', eventId).executeTakeFirst()
+  const e = await db.selectFrom('event').select(['title', 'starts_at', 'status', 'nights', 'hikes', 'service_hours', 'shift_hours_count']).where('id', '=', eventId).executeTakeFirst()
   if (!e || e.status === 'cancelled') return
-  const amounts: [Counter, number][] = [['nights', e.nights], ['hikes', e.hikes], ['serviceHours', Number(e.service_hours)]]
-  const wanted = amounts.filter(([, n]) => n > 0)
-  if (!wanted.length) return
   const youth = await db.selectFrom('event_attendance').innerJoin('member', 'member.id', 'event_attendance.member_id').select('member.id')
     .where('event_attendance.event_id', '=', eventId).where('member.kind', '=', 'youth').execute()
   if (!youth.length) return
-  const known = new Set((await db.selectFrom('requirement').select('id').where('id', 'in', wanted.flatMap(([c]) => [...COUNTERS[c]])).execute()).map((r) => r.id))
+  // A youth on shifts gets the hours of their own shifts as service hours, in place of the event's one number.
+  const onShift = new Map<number, number>()
+  if (e.shift_hours_count)
+    for (const r of await db.selectFrom('event_shift_signup').innerJoin('event_shift', 'event_shift.id', 'event_shift_signup.shift_id')
+      .select(['event_shift_signup.member_id', 'event_shift.starts_at', 'event_shift.ends_at']).where('event_shift.event_id', '=', eventId).execute())
+      // A slot with no time (something to bring) has no hours.
+      if (r.starts_at && r.ends_at) onShift.set(r.member_id, (onShift.get(r.member_id) ?? 0) + (r.ends_at.getTime() - r.starts_at.getTime()) / 3600000)
+  const amountsFor = (memberId: number): [Counter, number][] =>
+    [['nights', e.nights], ['hikes', e.hikes], ['serviceHours', onShift.has(memberId) ? Math.round(onShift.get(memberId)! * 4) / 4 : Number(e.service_hours)]]
+  const known = new Set((await db.selectFrom('requirement').select('id').where('id', 'in', Object.values(COUNTERS).flat()).execute()).map((r) => r.id))
   const at = noonOn(e.starts_at.toLocaleDateString('en-CA', { timeZone: 'America/Toronto' }))
-  const values = youth.flatMap((y) => wanted.flatMap(([c, amount]) => COUNTERS[c].filter((r) => known.has(r)).map((requirement_id) => ({
+  const values = youth.flatMap((y) => amountsFor(y.id).filter(([, n]) => n > 0).flatMap(([c, amount]) => COUNTERS[c].filter((r) => known.has(r)).map((requirement_id) => ({
     member_id: y.id, requirement_id, kind: 'add' as const, amount, at, recorded_by: 'Attendance', recorded_by_person: null, notes: e.title, st_outing_id: null, event_id: eventId, auto: true, source: 'tracker' as const,
   }))))
   if (values.length) await db.insertInto('tally_entry').values(values).execute()

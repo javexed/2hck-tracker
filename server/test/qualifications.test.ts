@@ -43,4 +43,26 @@ describe('qualifications', () => {
     expect(await event('2027-06-01T14:00:00Z')).toBe('Standard First Aid')
     expect(await event('2028-06-01T14:00:00Z')).toBe('') // run out by then
   })
+  it('say which Scouters are ready: registered, and holding what is required, in date', async () => {
+    expect((await t.as('mum@example.com', 'GET', '/api/reports/readiness')).statusCode).toBe(403)
+    const day = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10)
+    const q = async (name: string, short: string) => (await t.db.insertInto('qualification').values({ name, short, required: true, term_years: 3 }).returning('id').executeTakeFirstOrThrow()).id
+    const prc = await q('Police Records Check', 'PRC'), prc2 = await q('Police Records Check', 'PRC'), ris = await q('Respect in Sport', 'RIS')
+    const scouter = async (first_name: string, held: [number, string | null][], registration_status: string | null = null) => {
+      const id = (await t.db.insertInto('member').values({ first_name, last_name: 'R', kind: 'leader', role: 'scouter', registration_status, registration_seen_on: registration_status ? day(0) : null }).returning('id').executeTakeFirstOrThrow()).id
+      for (const [qualification_id, expires_on] of held) await t.db.insertInto('member_qualification').values({ member_id: id, qualification_id, expires_on }).execute()
+    }
+    await scouter('Fine', [[prc, day(400)], [ris, null]], 'Active')
+    await scouter('Soon', [[prc2, day(30)], [ris, day(400)]]) // the other section's copy of the same type counts
+    await scouter('Lapsed', [[prc, day(-5)], [ris, day(400)]], 'Active')
+    await scouter('Pending', [[prc, day(400)], [ris, day(400)]], 'Pending')
+    const seen = (await t.as('gc@example.com', 'GET', '/api/reports/readiness')).json()
+    expect(seen.required).toEqual([{ short: 'PRC', name: 'Police Records Check' }, { short: 'RIS', name: 'Respect in Sport' }])
+    const of = (name: string) => seen.people.find((p: { name: string }) => p.name === name)
+    expect(of('Fine R')).toMatchObject({ ready: true, items: [{ state: 'ok' }, { state: 'ok', expiresOn: null }], registration: { status: 'Active' } })
+    expect(of('Soon R')).toMatchObject({ ready: true, items: [{ state: 'soon' }, { state: 'ok' }], registration: null })
+    expect(of('Lapsed R')).toMatchObject({ ready: false, items: [{ state: 'expired' }, { state: 'ok' }] })
+    expect(of('Pending R')).toMatchObject({ ready: false, items: [{ state: 'ok' }, { state: 'ok' }] })
+    expect(of('Lee L')).toMatchObject({ ready: false, items: [{ state: 'missing', expiresOn: null }, { state: 'missing' }] })
+  })
 })

@@ -13,7 +13,7 @@
 //     tracker only after someone publishes.
 // Configuration: ~/.config/tracker-studio/builder.env (see builder.env.example).
 import { execFile, spawn } from 'node:child_process'
-import { readFile, writeFile, mkdir, access } from 'node:fs/promises'
+import { readFile, writeFile, appendFile, mkdir, access } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -59,7 +59,34 @@ async function studio(method, path, body) {
   if (!r.ok) throw new Error(`studio unreachable: ${r.out.slice(-300)}`)
   return JSON.parse(r.out)
 }
-const tell = (r, fields) => studio('POST', `/requests/${r.id}`, { ...fields, seen: r.messages.filter((m) => m.from === 'person').length })
+const tell = async (r, fields) => {
+  if (fields.reply && ['answered', 'preview', 'failed'].includes(fields.status)) await remember(r, fields).catch((e) => log('memory:', e.message))
+  return studio('POST', `/requests/${r.id}`, { ...fields, seen: r.messages.filter((m) => m.from === 'person').length })
+}
+
+// ---- memory ----
+// Each request is its own conversation, so a new one would know nothing of the last. A short record of every
+// finished request (who asked what, what was answered, how it ended) is kept here and shown to the next ones.
+const HISTORY = join(STATE, 'history.jsonl')
+async function remember(r, fields) {
+  const asked = r.messages.filter((m) => m.from === 'person')
+  const entry = { id: r.id, at: new Date().toISOString().slice(0, 10), by: (asked[0]?.by || '').split('@')[0], page: r.page || '/', asked: asked.map((m) => m.text).join('\n').slice(0, 700), reply: String(fields.reply).slice(0, 900), status: fields.status }
+  await appendFile(HISTORY, JSON.stringify(entry) + '\n', { mode: 0o600 })
+}
+/** The latest word on each earlier request, newest last, within a size that leaves room for the work. */
+async function earlier(exceptId) {
+  const lines = (await readFile(HISTORY, 'utf8').catch(() => '')).split('\n').filter(Boolean)
+  const last = new Map()
+  for (const l of lines) { try { const e = JSON.parse(l); if (e.id !== exceptId) { last.delete(e.id); last.set(e.id, e) } } catch { /* a torn line */ } }
+  const out = []
+  let size = 0
+  for (const e of [...last.values()].reverse()) {
+    const text = `#${e.id} (${e.at}, ${e.by}, on ${e.page}; ${e.status === 'preview' ? 'built' : e.status === 'answered' ? 'answered, nothing changed' : 'not built'})\nAsked: ${e.asked}\nAnswer: ${e.reply}`
+    if (size + text.length > 14000 || out.length >= 40) break
+    out.unshift(text); size += text.length
+  }
+  return out.join('\n\n')
+}
 
 /** The pictures attached to a request, fetched to a folder the agent may read (and nothing else may see). */
 async function pictures(r) {
@@ -135,7 +162,7 @@ async function agent(prompt, session, attachments) {
   await mkdir(home, { recursive: true })
   const args = ['run', '--rm', '-i', ...mounts, ...(attachments ? ['-v', `${attachments}:/attachments:ro`] : []), '-v', `${home}:/home/node`, '-e', 'CLAUDE_CODE_OAUTH_TOKEN', '-e', 'HOME=/home/node', IMAGE,
     'claude', '-p', '--output-format', 'json', '--tools', 'Read,Edit,Write,Glob,Grep', '--permission-mode', 'acceptEdits', '--strict-mcp-config',
-    '--append-system-prompt', await readFile(join(HERE, 'BRIEF.md'), 'utf8'), ...(conf.MODEL ? ['--model', conf.MODEL] : []), ...(session ? ['--resume', session] : [])]
+    '--append-system-prompt', await readFile(join(HERE, 'BRIEF.md'), 'utf8'), ...(conf.MODEL ? ['--model', conf.MODEL] : []), ...(session ? ['--resume', session] : []), ...(attachments ? ['--add-dir', '/attachments'] : [])]
   const r = await sh('docker', args, { input: prompt, env: { CLAUDE_CODE_OAUTH_TOKEN: await secret('claude-token') }, timeout: 30 * 60_000 })
   try {
     const j = JSON.parse(r.out.slice(r.out.indexOf('{')))
@@ -152,10 +179,13 @@ async function deploy(which, ref) {
 }
 
 // ---- one request ----
-function asPrompt(r, extra = '') {
+async function asPrompt(r, extra = '') {
+  const before = await earlier(r.id)
+  // Background only: what was asked and answered before. It is a record to draw on, not a list of things to do.
+  const memory = before ? `<earlier-requests>\n${before}\n</earlier-requests>\n\n` : ''
   const pics = (m) => ((m.images || []).length ? `\n(Attached pictures, to look at with the Read tool: ${m.images.map((n) => `/attachments/${n}`).join(', ')})` : '')
   const said = r.messages.map((m) => (m.from === 'person' ? `${m.by.split('@')[0]} wrote:\n${m.text}${pics(m)}` : `You answered:\n${m.text}`)).join('\n\n')
-  return `Request #${r.id}, made while looking at the page ${r.page || '/'} of the tracker.\n\n<request>\n${said}\n</request>${extra}`
+  return `${memory}Request #${r.id}, made while looking at the page ${r.page || '/'} of the tracker.\n\n<request>\n${said}\n</request>${extra}`
 }
 async function build(r) {
   log(`request ${r.id}: building`)
@@ -165,7 +195,7 @@ async function build(r) {
   const undo = async () => { await git('reset', '-q', '--hard', before); await git('clean', '-qfd') }
   const pics = await pictures(r)
   const attached = pics.names.length ? pics.dir : undefined
-  let a = await agent(asPrompt(r), r.session, attached)
+  let a = await agent(await asPrompt(r), r.session, attached)
   let problem = ''
   for (let round = 0; a.ok && round < 3; round++) {
     const changed = (await must('status', git('status', '--porcelain', '-uall'))).split('\n').filter(Boolean).map((l) => l.slice(3).replace(/^.* -> /, '').replace(/^"|"$/g, ''))

@@ -3,7 +3,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import type { EventRisk } from 'shared'
 import { api, problemText } from '../api'
-import { toast } from '../lib/toast'
+import { UiButton, UiInput, UiNotice, UiTextarea, ask, toast } from '../ui'
 
 const f = reactive({ name: '', numbers: '', contacts: '', procedures: '', communications: '', kits: '' })
 const ownLogo = ref(false)
@@ -55,46 +55,62 @@ async function saveRisks(list: EventRisk[], said: string) {
     ownRisks.value = r.own
   }, said)
 }
-const builtIn = () => confirm('Replace this list with the one the site comes with?') && saveRisks([], 'The built-in list is back.')
+const builtIn = async () => { if (await ask({ title: 'Use the built-in list?', body: 'This replaces your list of risks with the one the site comes with.', yes: 'Replace it', danger: true })) await saveRisks([], 'The built-in list is back.') }
 </script>
 
 <template>
-  <section class="it-card" aria-label="Logo and documents">
+  <section class="panel" aria-label="Logo and documents">
     <h2>Logo and documents</h2>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-    <div class="row logo-row">
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
+    <div class="logo-row">
       <img class="logo-wide" :src="`/api/logo?v=${stamp}`" alt="Logo" height="48" />
-      <label>{{ ownLogo ? 'Change the logo' : 'Upload a logo' }}<input type="file" accept="image/png,image/jpeg" :disabled="busy" @change="pick" /></label>
-      <button v-if="ownLogo" type="button" class="link" :disabled="busy" @click="remove">Use the built-in one</button>
+      <label class="ui-button soft file">{{ ownLogo ? 'Change the logo' : 'Upload a logo' }}<input type="file" accept="image/png,image/jpeg" :disabled="busy" @change="pick" /></label>
+      <UiButton v-if="ownLogo" variant="link" :disabled="busy" @click="remove">Use the built-in one</UiButton>
     </div>
     <p class="quiet small">PNG or JPEG, wider than tall, up to 1 MB.</p>
     <form @submit.prevent="save">
-      <label>Name on documents<input v-model="f.name" maxlength="100" /></label>
-      <label>Emergency numbers<textarea v-model="f.numbers" rows="3" maxlength="500"></textarea></label>
+      <UiInput v-model="f.name" label="Name on documents" :required="false" maxlength="100" />
+      <UiTextarea v-model="f.numbers" label="Emergency numbers" :rows="3" :required="false" maxlength="500" />
       <h3>Emergency response plans</h3>
-      <label>Contacts: Group Commissioner, support Scouter, council<textarea v-model="f.contacts" rows="4" maxlength="2000"></textarea></label>
-      <label>First aid kits: where they are<textarea v-model="f.kits" rows="2" maxlength="1000"></textarea></label>
-      <label>Emergency procedures<textarea v-model="f.procedures" rows="10" maxlength="6000"></textarea></label>
-      <label>Communications<textarea v-model="f.communications" rows="5" maxlength="3000"></textarea></label>
-      <button type="submit" :disabled="busy">Save</button>
+      <UiTextarea v-model="f.contacts" label="Contacts: Group Commissioner, support Scouter, council" :rows="4" :required="false" maxlength="2000" />
+      <UiTextarea v-model="f.kits" label="First aid kits: where they are" :rows="2" :required="false" maxlength="1000" />
+      <UiTextarea v-model="f.procedures" label="Emergency procedures" :rows="10" :required="false" maxlength="6000" />
+      <UiTextarea v-model="f.communications" label="Communications" :rows="5" :required="false" maxlength="3000" />
+      <UiButton type="submit" :disabled="busy">Save</UiButton>
     </form>
     <form @submit.prevent="saveRisks(risks, 'Risk list saved.')">
       <h3>Risks to pick from</h3>
       <p class="quiet small">Leaders pick from these when they plan an outing, and change the words to suit it. Plans already written keep their words.</p>
       <details v-for="(r, i) in risks" :key="i" class="risk">
         <summary>{{ r.risk || 'New risk' }}</summary>
-        <label>Risk<input v-model="r.risk" maxlength="300" required /></label>
-        <label>How it is handled<textarea v-model="r.plan" rows="3" maxlength="1500"></textarea></label>
-        <div class="row">
-          <label>Lead<input v-model="r.lead" maxlength="100" /></label>
-          <button type="button" class="link" @click="risks.splice(i, 1)">Remove</button>
+        <UiInput v-model="r.risk" label="Risk" maxlength="300" />
+        <UiTextarea v-model="r.plan" label="How it is handled" :rows="3" :required="false" maxlength="1500" />
+        <div class="with-button">
+          <UiInput v-model="r.lead" label="Lead" :required="false" maxlength="100" />
+          <UiButton variant="link" @click="risks.splice(i, 1)">Remove</UiButton>
         </div>
       </details>
-      <div class="row">
-        <button v-if="risks.length < 40" type="button" class="soft" @click="risks.push({ risk: '', plan: '', lead: '' })">Add a risk</button>
-        <button type="submit" :disabled="busy || !risks.length">Save the list</button>
-        <button v-if="ownRisks" type="button" class="link" :disabled="busy" @click="builtIn">Use the built-in list</button>
+      <div class="buttons">
+        <UiButton v-if="risks.length < 40" variant="soft" @click="risks.push({ risk: '', plan: '', lead: '' })">Add a risk</UiButton>
+        <UiButton type="submit" :disabled="busy || !risks.length">Save the list</UiButton>
+        <UiButton v-if="ownRisks" variant="link" :disabled="busy" @click="builtIn">Use the built-in list</UiButton>
       </div>
     </form>
   </section>
 </template>
+
+<style scoped>
+.panel { max-width: 40rem; margin: var(--space-4) 0; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.panel h2 { margin: 0 0 var(--space-2); }
+.panel h3 { margin-top: var(--space-5); }
+.logo-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.file { cursor: pointer; }
+.file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.risk { border-top: 1px solid var(--line); padding: var(--space-2) 0; }
+.risk summary { cursor: pointer; font-weight: 600; }
+.with-button { display: flex; align-items: end; gap: var(--space-3); }
+.with-button > :first-child { flex: 1; min-width: 0; }
+.with-button > .ui-button { margin-bottom: var(--space-3); }
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: var(--space-3); }
+</style>

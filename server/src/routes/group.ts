@@ -8,6 +8,7 @@ import { Type } from 'typebox'
 import type { Kysely } from 'kysely'
 import { approves, GROUP_SECTION, GroupOverview, IncidentInput, Incidents, IncidentReview, Problem, type Me } from 'shared'
 import type { Database } from '../db.js'
+import { incidentPdf } from '../incidentpdf.js'
 import { audit, seesIncidents, seesRoster, inSection, onCalendars, sectionOf } from '../rules.js'
 import { emailOut } from '../sender.js'
 import { charges } from './fees.js'
@@ -106,7 +107,7 @@ export function groupRoutes(db: Kysely<Database>, mode: 'off' | 'test' = 'off', 
     const incidents = async (me: Me) => {
       const rows = await db.selectFrom('incident').leftJoin('event', 'event.id', 'incident.event_id').selectAll('incident').select('event.title as event_title').orderBy('incident.happened_on', 'desc').orderBy('incident.id', 'desc').limit(200).execute()
       return {
-        may: { record: seesRoster(me), review: approves(me.role) },
+        may: { record: seesRoster(me), review: approves(me.role), report: me.role === 'committee' },
         incidents: rows.map((r) => ({
           id: r.id, happenedOn: String(r.happened_on).slice(0, 10), eventId: r.event_id, eventTitle: r.event_title ?? '', kind: r.kind, title: r.title, what: r.what, action: r.action,
           reportedBy: r.reported_by, createdAt: r.created_at.toISOString(), reviewedAt: r.reviewed_at?.toISOString() ?? null, reviewedBy: r.reviewed_by, reviewNote: r.review_note,
@@ -125,6 +126,23 @@ export function groupRoutes(db: Kysely<Database>, mode: 'off' | 'test' = 'off', 
       const to = (await db.selectFrom('person').select('email').where('role', 'in', ['commissioner', 'committee']).where('active', '=', true).execute()).map((p) => p.email)
       if (await emailOut(db, mode, to, 'An incident was recorded', `${me.name} recorded an incident on ${b.happenedOn}.\n\nRead it and mark it reviewed: ${publicUrl}/incidents`)) kick()
       return incidents(me)
+    })
+    // The printable report: for the Group Committee.
+    app.get('/api/incidents/:id/report.pdf', { schema: { params: Id } }, async (req, reply) => {
+      const me = req.me!
+      if (me.role !== 'committee') return reply.code(403).send(no)
+      const r = await db.selectFrom('incident').leftJoin('event', 'event.id', 'incident.event_id').selectAll('incident').select('event.title as event_title').where('incident.id', '=', req.params.id).executeTakeFirst()
+      if (!r) return reply.code(404).send({ error: 'no such incident' })
+      const group = (await db.selectFrom('troop_setting').select('value').where('key', '=', 'doc_name').executeTakeFirst())?.value ?? ''
+      const when = (d: Date) => d.toLocaleString('en-CA', { timeZone: 'America/Toronto', dateStyle: 'medium', timeStyle: 'short' })
+      const KINDS = { injury: 'Injury', illness: 'Illness', near_miss: 'Near miss', behaviour: 'Behaviour', property: 'Property', other: 'Other' }
+      const pdf = await incidentPdf({
+        group: typeof group === 'string' ? group : '', id: r.id, title: r.title, kind: KINDS[r.kind], happenedOn: String(r.happened_on).slice(0, 10), event: r.event_title ?? '',
+        what: r.what, action: r.action, reportedBy: r.reported_by, recordedAt: when(r.created_at),
+        reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at ? when(r.reviewed_at) : '', reviewNote: r.review_note, printedBy: me.name, printedAt: when(new Date()),
+      })
+      await audit(db, me, 'incident report printed', { incident: r.id })
+      return reply.type('application/pdf').header('content-disposition', `attachment; filename="incident-report-${r.id}.pdf"`).header('cache-control', 'no-store').send(pdf)
     })
     app.put('/api/incidents/:id/review', { schema: { params: Id, body: IncidentReview, response: { 200: Incidents, 403: Problem, 404: Problem } } }, async (req, reply) => {
       const me = req.me!

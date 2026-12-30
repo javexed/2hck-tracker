@@ -106,6 +106,9 @@ export async function importEvents(tx: Transaction<Database>, globals: Record<st
       requirement_ids: (o.relatedreqs ?? []).filter((r) => requirements.has(r)),
       st_visibility: o.visibility ?? null,
     }
+    // What ScoutsTracker kept from families (its visibility 2) starts out for leaders only. Set when the event is first
+    // brought over, not on a later run: someone may have opened it to families here since.
+    const leaders_only = o.visibility === 2
     const { st_id: _st, ...update } = values
     let id: number
     if (origin) {

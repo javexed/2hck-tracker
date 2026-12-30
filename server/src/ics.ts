@@ -21,17 +21,23 @@ function fold(line: string) {
 
 export interface IcsEvent { id: number; title: string; starts_at: Date; ends_at: Date | null; all_day: boolean; location: string; description: string; status: string; updated_at: Date }
 
-export function eventIcs(e: IcsEvent, host: string, url: string): string {
+const vevent = (e: IcsEvent, host: string, url: string): string[] => {
   const times = e.all_day
     ? [`DTSTART;VALUE=DATE:${localDay(e.starts_at)}`, `DTEND;VALUE=DATE:${dayAfter(localDay(e.ends_at ?? e.starts_at))}`]
     : [`DTSTART:${utc(e.starts_at)}`, `DTEND:${utc(e.ends_at ?? new Date(e.starts_at.getTime() + 3600_000))}`]
   const text = [plain(e.description), url].filter(Boolean).join('\n\n')
   return [
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//2hck-tracker//EN', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
+    'BEGIN:VEVENT',
     `UID:event-${e.id}@${host || 'tracker'}`, `DTSTAMP:${utc(new Date())}`, `SEQUENCE:${Math.floor(e.updated_at.getTime() / 1000)}`,
     ...times, `SUMMARY:${esc(e.title)}`, ...(e.location ? [`LOCATION:${esc(e.location)}`] : []), ...(text ? [`DESCRIPTION:${esc(text)}`] : []),
     ...(url ? [`URL:${url}`] : []), `STATUS:${e.status === 'cancelled' ? 'CANCELLED' : e.status === 'tentative' ? 'TENTATIVE' : 'CONFIRMED'}`,
-    'END:VEVENT', 'END:VCALENDAR',
-  ].map(fold).join('\r\n') + '\r\n'
+    'END:VEVENT',
+  ]
 }
+const calendar = (lines: string[], name?: string) =>
+  ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//2hck-tracker//EN', 'METHOD:PUBLISH', ...(name ? [`X-WR-CALNAME:${esc(name)}`] : []), ...lines, 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n'
+
+export const eventIcs = (e: IcsEvent, host: string, url: string): string => calendar(vevent(e, host, url))
+/** Many events as one calendar file. Each keeps the same identity as its own file, so importing again updates and does not double. */
+export const calendarIcs = (events: IcsEvent[], host: string, urlOf: (id: number) => string, name: string): string => calendar(events.flatMap((e) => vevent(e, host, urlOf(e.id))), name)
 export const icsName = (title: string) => `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'event'}.ics`

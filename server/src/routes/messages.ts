@@ -7,8 +7,9 @@ import type { FastifyPluginAsync } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import type { Kysely } from 'kysely'
-import { MemberList, MemberListInput, MessageTemplate, MessageTemplateInput, AUDIENCE_LABELS, ContactChoice, ContactChoiceInput, MessageDetail, MessageInput, MessagePreview, MessageSummary, MessagingState, Audience, Problem, type SmsChoice } from 'shared'
+import { type Me, MemberList, MemberListInput, MessageTemplate, MessageTemplateInput, AUDIENCE_LABELS, ContactChoice, ContactChoiceInput, MessageDetail, MessageInput, MessagePreview, MessageSummary, MessagingState, Audience, Problem, type SmsChoice } from 'shared'
 import type { Database } from '../db.js'
+import { nextDigest, queuePush, quietUntil } from '../push.js'
 import { eventIcs, icsName } from '../ics.js'
 import type { Sealer } from '../crypto.js'
 import { approves } from 'shared'
@@ -28,94 +29,175 @@ export const maskEmail = (email: string) => email.replace(/^(.).*(@.*)$/, '$1•
 export const emailBody = (body: string, from: string, about: string, as = 'for the Scouter team') => `${body}\n\n—\n${from}, ${as}${about ? `\nAbout: ${about}` : ''}\nReply to this email to reach the Scouter team.`
 export const maskPhone = (e164: string) => `•••-•••-${e164.slice(-4)}`
 
-interface Recipient { email: string; about: string[]; aboutIds: number[]; sms: SmsChoice; phone: string | null }
+interface Recipient { email: string; about: string[]; aboutIds: number[]; sms: SmsChoice; phone: string | null; reminders: 'on' | 'email' | 'off'; digest: boolean; quiet: boolean }
+
+/** What sends a message, for the pages and for the tracker's own reminders. */
+export function messenger(db: Kysely<Database>, sealer: Sealer, mode: 'off' | 'test' = 'off', publicUrl = '', kick: () => void = () => {}) {
+  /** The members an audience names, and what to call it. */
+  async function membersOf(a: Audience, section: number): Promise<{ label: string; members: { id: number; name: string; kind: string }[]; everyone: { id: number; name: string }[] } | string> {
+    let q = db.selectFrom('member').select(['id', 'first_name', 'last_name', 'kind']).where('status', '=', 'active').orderBy('last_name').orderBy('first_name')
+    let label = AUDIENCE_LABELS[a.kind]
+    // "Everyone", "families" and "leaders" are those of the section in view; the Group's audiences reach across sections.
+    if (a.kind === 'everyone') q = q.where('kind', 'in', ['youth', 'leader']).where(inSection(db, section))
+    else if (a.kind === 'families') q = q.where('kind', '=', 'youth').where(inSection(db, section))
+    else if (a.kind === 'leaders') q = q.where('kind', '=', 'leader').where(inSection(db, section))
+    else if (a.kind === 'group' || a.kind === 'scouters') {
+      // The commissioner and the committee are on the roster as "other", tied to their sign-in.
+      const group = db.selectFrom('person').select('member_id').where('role', 'in', ['commissioner', 'committee']).where('active', '=', true).where('member_id', 'is not', null)
+      q = q.where((eb) => eb.or([eb('id', 'in', group as never), ...(a.kind === 'scouters' ? [eb('kind', '=', 'leader')] : [])]))
+    }
+    else if (a.kind === 'patrol') {
+      const patrol = a.patrolId ? await db.selectFrom('patrol').select('name').where('id', '=', a.patrolId).where('section_id', '=', section).executeTakeFirst() : undefined
+      if (!patrol) return 'Choose a patrol.'
+      q = q.where('patrol_id', '=', a.patrolId!)
+      label = `${patrol.name} patrol`
+    } else if (a.kind === 'event_going' || a.kind === 'event_unanswered') {
+      const event = a.eventId ? await db.selectFrom('event').select(['title', 'leaders_only', 'adults_only', 'sections']).where('id', '=', a.eventId).executeTakeFirst() : undefined
+      if (!event) return 'Choose an event.'
+      const answered = db.selectFrom('event_signup').select('member_id').where('event_id', '=', a.eventId!)
+      if (a.kind === 'event_going') {
+        q = q.where('id', 'in', answered.where('answer', '=', 'yes'))
+        label = `Going to ${event.title}`
+      } else {
+        // Who was expected to answer: the youth, or for a leaders-only event the leaders, the commissioner and the committee.
+        // For an event for adults: the section's families (reached through their youth) and its adults.
+        const group = db.selectFrom('person').select('member_id').where('role', 'in', ['commissioner', 'committee']).where('active', '=', true).where('member_id', 'is not', null)
+        // The youth asked are those of the sections the event is for.
+        q = (event.leaders_only ? q.where((eb) => eb.or([eb('kind', '=', 'leader'), eb('id', 'in', group as never)])) : (event.adults_only ? q : q.where('kind', '=', 'youth')).where(inSection(db, event.sections.length ? event.sections : [section]))).where('id', 'not in', answered)
+        label = `Not yet answered for ${event.title}`
+      }
+    } else if (a.kind === 'list') {
+      const list = a.listId ? await db.selectFrom('member_list').select('name').where('id', '=', a.listId).where('section_id', '=', section).executeTakeFirst() : undefined
+      if (!list) return 'Choose a list.'
+      q = q.where('id', 'in', db.selectFrom('member_list_member').select('member_id').where('list_id', '=', a.listId!))
+      label = list.name
+    } else {
+      if (!a.memberIds?.length) return 'Choose at least one person.'
+      // Chosen people: the youth of the section in view; leaders and other adults of any, since they write to each other.
+      q = q.where('id', 'in', a.memberIds).where((eb) => eb.or([eb('kind', '!=', 'youth'), inSection(db, section)(eb)]))
+    }
+    const rows = await q.execute()
+    const all = rows.map((m) => ({ id: m.id, name: `${m.first_name} ${m.last_name}`.trim(), kind: m.kind }))
+    // Anyone left out of this one message.
+    const except = new Set(a.exceptIds ?? [])
+    const members = all.filter((m) => !except.has(m.id))
+    if (a.kind === 'members') label = members.length <= 3 ? members.map((m) => m.name).join(', ') : `${members.length} chosen people`
+    else if (members.length < all.length) label = `${label} (${all.length - members.length} left out)`
+    return { label, members, everyone: all.map(({ id, name }) => ({ id, name })) }
+  }
+
+  /**
+   * Every address the members are reached at. A youth's parents are always included.
+   * adultsEvent: the message invites to an event for adults. A youth's own addresses are then left out (their parents
+   * are who is asked), and so is any adult who has already answered for themself.
+   */
+  async function recipients(members: { id: number; name: string; kind: string }[], adultsEvent: number | null = null) {
+    const ids = members.map((m) => m.id)
+    const byEmail = new Map<string, Set<string>>()
+    const idsOf = new Map<string, Set<number>>()
+    const reached = new Set<number>()
+    if (ids.length) {
+      const nameOf = new Map(members.map((m) => [m.id, m.name]))
+      const youth = new Set(members.filter((m) => m.kind === 'youth').map((m) => m.id))
+      const own = await db.selectFrom('member_email').select(['member_id', 'email']).where('member_id', 'in', ids).execute()
+      const parents = youth.size ? await db.selectFrom('member_viewer').select(['member_id', 'email']).where('member_id', 'in', [...youth]).execute() : []
+      const signIns = await db.selectFrom('person').select(['member_id', 'email']).where('member_id', 'in', ids).where('active', '=', true).where('email', 'not like', '%@test.invalid').execute()
+      const answered = new Set<string>()
+      if (adultsEvent) {
+        const said = db.selectFrom('event_signup').select('member_id').where('event_id', '=', adultsEvent)
+        for (const r of await db.selectFrom('person').select('email').where('member_id', 'in', said).execute()) answered.add(r.email)
+        for (const r of await db.selectFrom('member_email').select('email').where('member_id', 'in', said).execute()) answered.add(r.email)
+      }
+      const youthOwn = adultsEvent ? new Set([...own, ...signIns].filter((r) => r.member_id !== null && youth.has(r.member_id)).map((r) => r.email)) : new Set<string>()
+      for (const r of [...own, ...parents, ...signIns]) {
+        if (r.member_id === null || answered.has(r.email)) continue
+        // A parent who is reached at the same address as their youth still counts: only the youth's own are left out.
+        if (youthOwn.has(r.email) && !parents.some((p) => p.email === r.email)) continue
+        byEmail.set(r.email, (byEmail.get(r.email) ?? new Set()).add(nameOf.get(r.member_id)!))
+        idsOf.set(r.email, (idsOf.get(r.email) ?? new Set()).add(r.member_id))
+        reached.add(r.member_id)
+      }
+    }
+    const emails = [...byEmail.keys()]
+    const prefs = emails.length ? await db.selectFrom('contact_preference').selectAll().where('email', 'in', emails).execute() : []
+    const prefOf = new Map(prefs.map((p) => [p.email, p]))
+    const list: Recipient[] = emails.sort().map((email) => {
+      const p = prefOf.get(email)
+      return { email, about: [...byEmail.get(email)!].sort(), aboutIds: [...idsOf.get(email)!], sms: p?.phone ? p.sms : 'none', phone: p?.phone ? sealer.open<string>(p.phone) : null, reminders: p?.reminders ?? 'on', digest: p?.digest ?? false, quiet: p?.quiet ?? true }
+    })
+    return { list, unreachable: members.filter((m) => !reached.has(m.id)).map((m) => m.name) }
+  }
+  const texted = (r: Recipient, urgent: boolean) => r.sms === 'all' || (urgent && r.sms === 'urgent')
+
+  /** Sends a message: from a person, or (me null) from the tracker itself. */
+  async function send(by: { me: Me | null; name: string; as?: string; reminder?: boolean }, b: MessageInput, section: number): Promise<{ id: number } | { error: string }> {
+    const found = await membersOf(b.audience, section)
+    if (typeof found === 'string') return { error: found }
+    const adultsEvent = b.inviteEventId && (await db.selectFrom('event').select('adults_only').where('id', '=', b.inviteEventId).executeTakeFirst())?.adults_only ? b.inviteEventId : null
+    const everyone = (await recipients(found.members, adultsEvent)).list
+    // A reminder the tracker sends by itself goes as each person chose under "How to reach me": not at all, or by email only.
+    const list = by.reminder ? everyone.filter((r) => r.reminders !== 'off').map((r) => (r.reminders === 'email' ? { ...r, sms: 'none' as const } : r)) : everyone
+    if (!list.length) return { error: 'Nobody in that group has an address on file.' }
+    const smsText = b.smsText.trim()
+    // An invitation: answer links (they open the event, signed in, and record the answer) and the calendar file.
+    const invited = b.inviteEventId ? await db.selectFrom('event').selectAll().where('id', '=', b.inviteEventId).executeTakeFirst() : undefined
+    if (b.inviteEventId && !invited) return { error: 'no such event' }
+    // An event for leaders only is never announced to youth or their families.
+    if (invited?.leaders_only && found.members.some((m) => m.kind === 'youth')) return { error: 'That event is for leaders only: send the invitation to leaders, the commissioner and the committee, not to youth.' }
+    const page = invited ? `${publicUrl}/events/${invited.id}` : ''
+    const links = invited ? `\n\nAre you coming?\nYes: ${page}?answer=yes\nMaybe: ${page}?answer=maybe\nNo: ${page}?answer=no` : ''
+    const file = invited ? { attachment_name: icsName(invited.title), attachment: eventIcs(invited, publicUrl.replace(/^https?:\/\//, ''), page) } : {}
+    // Each channel really sends only when IT has switched it on; otherwise it is held.
+    // An invitation is texted even with no text version written: the question on its own.
+    const asking = !!invited && takesAnswers(invited)
+    const via = b.channels ?? 'both'
+    if (via === 'sms' && !((smsText || asking) && list.some((r) => texted(r, b.urgent)))) return { error: smsText || asking ? 'Nobody in that group takes texts.' : 'Write the text to send.' }
+    const on = await switchedOn(db, mode)
+    const statusOf = (channel: 'email' | 'sms') => (mode === 'test' ? ('test' as const) : on[channel] ? ('queued' as const) : ('held' as const))
+    // Texts and phone notifications sent late wait for the morning, and an email may wait for the day's digest,
+    // as each person chose. Urgent messages never wait.
+    const now = new Date()
+    const morning = b.urgent ? null : quietUntil(now)
+    const waits = (r: Recipient, channel: 'email' | 'sms') => (b.urgent ? {} : channel === 'email' ? (r.digest ? { not_before: nextDigest(now), digest: true } : {}) : r.quiet && morning ? { not_before: morning } : {})
+    const recipientOf = new Map(list.map((r) => [r.email, r]))
+    const id = await db.transaction().execute(async (tx) => {
+      const m = await tx.insertInto('message').values({
+        subject: b.subject.trim(), body: b.body.trim(), sms_text: smsText, urgent: b.urgent,
+        audience: JSON.stringify(b.audience), audience_label: found.label, sent_by: by.me?.id ?? null, sent_by_name: by.name, invite_event_id: invited?.id ?? null,
+      }).returning('id').executeTakeFirstOrThrow()
+      const rows = list.flatMap((r) => [
+        ...(via !== 'sms' ? [{ message_id: m.id, channel: 'email' as const, email: r.email, about: r.about.join(', '), status: statusOf('email') }] : []),
+        ...(via !== 'email' && (smsText || asking) && texted(r, b.urgent) ? [{ message_id: m.id, channel: 'sms' as const, email: r.email, about: r.about.join(', '), status: statusOf('sms') }] : []),
+      ])
+      await tx.insertInto('message_delivery').values(rows).execute()
+      // Exactly what each address gets: read in the test centre in test mode, handed to the sender otherwise.
+      const out = rows.filter((r) => r.status !== 'held')
+      // An invitation by text asks about each member, one at a time: the first question ends the text.
+      const asks = new Map<string, string>()
+      if (invited)
+        for (const r of out.filter((x) => x.channel === 'sms'))
+          asks.set(r.email, await startAsks(tx, r.email, list.find((x) => x.email === r.email)!.aboutIds, invited, m.id))
+      if (out.length) await tx.insertInto('wire').values(out.map((r) => r.channel === 'email'
+        ? { ...waits(recipientOf.get(r.email)!, 'email'), status: r.status as 'test' | 'queued', direction: 'out' as const, channel: r.channel, email: r.email, about: r.about, subject: `${b.urgent ? 'URGENT: ' : ''}${b.subject.trim()}`, body: emailBody(b.body.trim() + links, by.name, r.about, by.as), message_id: m.id, ...file }
+        : { ...waits(recipientOf.get(r.email)!, 'sms'), status: r.status as 'test' | 'queued', direction: 'out' as const, channel: r.channel, email: r.email, about: r.about, subject: '', body: [smsText, asks.get(r.email)].filter(Boolean).join('\n\n') || b.subject.trim(), message_id: m.id })).execute()
+      return m.id
+    })
+    // A notification on the phones of those who switched them on: the subject and a first line, opening the event or the tracker.
+    if (via !== 'sms') await queuePush(db, list.map((r) => ({ email: r.email, quiet: r.quiet })), { title: `${b.urgent ? 'URGENT: ' : ''}${b.subject.trim()}`, body: `${by.name}: ${b.body.trim().replace(/\s+/g, ' ')}`, url: invited ? `/events/${invited.id}` : '/' }, mode, b.urgent, now)
+    await audit(db, by.me, 'message sent', { message: id, audience: found.label, addresses: list.length, held: mode !== 'test' && !on.email && !on.sms })
+    kick()
+    return { id }
+  }
+  return { membersOf, recipients, texted, send }
+}
+export type Messenger = ReturnType<typeof messenger>
 
 export function messageRoutes(db: Kysely<Database>, sealer: Sealer, mode: 'off' | 'test' = 'off', publicUrl = '', kick: () => void = () => {}): FastifyPluginAsync {
+  const { membersOf, recipients, texted, send } = messenger(db, sealer, mode, publicUrl, kick)
   return async (fastify) => {
     const app = fastify.withTypeProvider<TypeBoxTypeProvider>()
     const Id = Type.Object({ id: Type.Integer({ minimum: 1 }) })
     const no = { error: 'not allowed' }
-
-    /** The members an audience names, and what to call it. */
-    async function membersOf(a: Audience, section: number): Promise<{ label: string; members: { id: number; name: string; kind: string }[]; everyone: { id: number; name: string }[] } | string> {
-      let q = db.selectFrom('member').select(['id', 'first_name', 'last_name', 'kind']).where('status', '=', 'active').orderBy('last_name').orderBy('first_name')
-      let label = AUDIENCE_LABELS[a.kind]
-      // "Everyone", "families" and "leaders" are those of the section in view; the Group's audiences reach across sections.
-      if (a.kind === 'everyone') q = q.where('kind', 'in', ['youth', 'leader']).where(inSection(db, section))
-      else if (a.kind === 'families') q = q.where('kind', '=', 'youth').where(inSection(db, section))
-      else if (a.kind === 'leaders') q = q.where('kind', '=', 'leader').where(inSection(db, section))
-      else if (a.kind === 'group' || a.kind === 'scouters') {
-        // The commissioner and the committee are on the roster as "other", tied to their sign-in.
-        const group = db.selectFrom('person').select('member_id').where('role', 'in', ['commissioner', 'committee']).where('active', '=', true).where('member_id', 'is not', null)
-        q = q.where((eb) => eb.or([eb('id', 'in', group as never), ...(a.kind === 'scouters' ? [eb('kind', '=', 'leader')] : [])]))
-      }
-      else if (a.kind === 'patrol') {
-        const patrol = a.patrolId ? await db.selectFrom('patrol').select('name').where('id', '=', a.patrolId).where('section_id', '=', section).executeTakeFirst() : undefined
-        if (!patrol) return 'Choose a patrol.'
-        q = q.where('patrol_id', '=', a.patrolId!)
-        label = `${patrol.name} patrol`
-      } else if (a.kind === 'event_going' || a.kind === 'event_unanswered') {
-        const event = a.eventId ? await db.selectFrom('event').select(['title', 'leaders_only']).where('id', '=', a.eventId).executeTakeFirst() : undefined
-        if (!event) return 'Choose an event.'
-        const answered = db.selectFrom('event_signup').select('member_id').where('event_id', '=', a.eventId!)
-        if (a.kind === 'event_going') {
-          q = q.where('id', 'in', answered.where('answer', '=', 'yes'))
-          label = `Going to ${event.title}`
-        } else {
-          // Who was expected to answer: the youth, or for a leaders-only event the leaders, the commissioner and the committee.
-          const group = db.selectFrom('person').select('member_id').where('role', 'in', ['commissioner', 'committee']).where('active', '=', true).where('member_id', 'is not', null)
-          q = (event.leaders_only ? q.where((eb) => eb.or([eb('kind', '=', 'leader'), eb('id', 'in', group as never)])) : q.where('kind', '=', 'youth')).where('id', 'not in', answered)
-          label = `Not yet answered for ${event.title}`
-        }
-      } else if (a.kind === 'list') {
-        const list = a.listId ? await db.selectFrom('member_list').select('name').where('id', '=', a.listId).where('section_id', '=', section).executeTakeFirst() : undefined
-        if (!list) return 'Choose a list.'
-        q = q.where('id', 'in', db.selectFrom('member_list_member').select('member_id').where('list_id', '=', a.listId!))
-        label = list.name
-      } else {
-        if (!a.memberIds?.length) return 'Choose at least one person.'
-        // Chosen people: the youth of the section in view; leaders and other adults of any, since they write to each other.
-        q = q.where('id', 'in', a.memberIds).where((eb) => eb.or([eb('kind', '!=', 'youth'), inSection(db, section)(eb)]))
-      }
-      const rows = await q.execute()
-      const all = rows.map((m) => ({ id: m.id, name: `${m.first_name} ${m.last_name}`.trim(), kind: m.kind }))
-      // Anyone left out of this one message.
-      const except = new Set(a.exceptIds ?? [])
-      const members = all.filter((m) => !except.has(m.id))
-      if (a.kind === 'members') label = members.length <= 3 ? members.map((m) => m.name).join(', ') : `${members.length} chosen people`
-      else if (members.length < all.length) label = `${label} (${all.length - members.length} left out)`
-      return { label, members, everyone: all.map(({ id, name }) => ({ id, name })) }
-    }
-
-    /** Every address the members are reached at. A youth's parents are always included. */
-    async function recipients(members: { id: number; name: string; kind: string }[]) {
-      const ids = members.map((m) => m.id)
-      const byEmail = new Map<string, Set<string>>()
-      const idsOf = new Map<string, Set<number>>()
-      const reached = new Set<number>()
-      if (ids.length) {
-        const nameOf = new Map(members.map((m) => [m.id, m.name]))
-        const youth = new Set(members.filter((m) => m.kind === 'youth').map((m) => m.id))
-        const own = await db.selectFrom('member_email').select(['member_id', 'email']).where('member_id', 'in', ids).execute()
-        const parents = youth.size ? await db.selectFrom('member_viewer').select(['member_id', 'email']).where('member_id', 'in', [...youth]).execute() : []
-        const signIns = await db.selectFrom('person').select(['member_id', 'email']).where('member_id', 'in', ids).where('active', '=', true).where('email', 'not like', '%@test.invalid').execute()
-        for (const r of [...own, ...parents, ...signIns]) {
-          if (r.member_id === null) continue
-          byEmail.set(r.email, (byEmail.get(r.email) ?? new Set()).add(nameOf.get(r.member_id)!))
-          idsOf.set(r.email, (idsOf.get(r.email) ?? new Set()).add(r.member_id))
-          reached.add(r.member_id)
-        }
-      }
-      const emails = [...byEmail.keys()]
-      const prefs = emails.length ? await db.selectFrom('contact_preference').selectAll().where('email', 'in', emails).execute() : []
-      const prefOf = new Map(prefs.map((p) => [p.email, p]))
-      const list: Recipient[] = emails.sort().map((email) => {
-        const p = prefOf.get(email)
-        return { email, about: [...byEmail.get(email)!].sort(), aboutIds: [...idsOf.get(email)!], sms: p?.phone ? p.sms : 'none', phone: p?.phone ? sealer.open<string>(p.phone) : null }
-      })
-      return { list, unreachable: members.filter((m) => !reached.has(m.id)).map((m) => m.name) }
-    }
-    const texted = (r: Recipient, urgent: boolean) => r.sms === 'all' || (urgent && r.sms === 'urgent')
 
     // Saved lists and templates, shared by everyone who sends messages.
     const lists = async (section: number) => {
@@ -163,20 +245,23 @@ export function messageRoutes(db: Kysely<Database>, sealer: Sealer, mode: 'off' 
     // How I want to be reached: anyone signed in, for their own address.
     app.get('/api/contact', { schema: { response: { 200: ContactChoice } } }, async (req) => {
       const p = await db.selectFrom('contact_preference').selectAll().where('email', '=', req.me!.email).executeTakeFirst()
-      return { email: req.me!.email, sms: p?.sms ?? 'none', phone: p?.phone ? pretty(sealer.open<string>(p.phone)) : '' }
+      return { email: req.me!.email, sms: p?.sms ?? 'none', phone: p?.phone ? pretty(sealer.open<string>(p.phone)) : '', reminders: p?.reminders ?? 'on', digest: p?.digest ?? false, quiet: p?.quiet ?? true }
     })
     app.put('/api/contact', { schema: { body: ContactChoiceInput, response: { 200: ContactChoice, 400: Problem } } }, async (req, reply) => {
       const { sms } = req.body
       const phone = req.body.phone.trim() ? phoneOf(req.body.phone) : null
       if (req.body.phone.trim() && !phone) return reply.code(400).send({ error: 'That does not look like a mobile number: use ten digits, like 905-555-0123.' })
       if (sms !== 'none' && !phone) return reply.code(400).send({ error: 'Texts need a mobile number.' })
-      const before = await db.selectFrom('contact_preference').select(['sms', 'consent_at']).where('email', '=', req.me!.email).executeTakeFirst()
+      const before = await db.selectFrom('contact_preference').select(['sms', 'consent_at', 'reminders', 'digest', 'quiet']).where('email', '=', req.me!.email).executeTakeFirst()
       // Choosing texts is the consent to get them; it is dated when first given, and cleared when withdrawn.
       const consent_at = sms === 'none' ? null : before && before.sms !== 'none' && before.consent_at ? before.consent_at : new Date()
-      const values = { sms, phone: phone ? sealer.seal(phone) : null, consent_at, updated_at: new Date() }
+      const reminders = req.body.reminders ?? before?.reminders ?? 'on'
+      const digest = req.body.digest ?? before?.digest ?? false
+      const quiet = req.body.quiet ?? before?.quiet ?? true
+      const values = { sms, reminders, digest, quiet, phone: phone ? sealer.seal(phone) : null, consent_at, updated_at: new Date() }
       await db.insertInto('contact_preference').values({ email: req.me!.email, ...values }).onConflict((oc) => oc.column('email').doUpdateSet(values)).execute()
-      await audit(db, req.me!, 'contact choice changed', { sms })
-      return { email: req.me!.email, sms, phone: phone ? pretty(phone) : '' }
+      await audit(db, req.me!, 'contact choice changed', { sms, reminders, digest, quiet })
+      return { email: req.me!.email, sms, phone: phone ? pretty(phone) : '', reminders, digest, quiet }
     })
 
     app.post('/api/messages/preview', { schema: { body: Audience, response: { 200: MessagePreview, 400: Problem, 403: Problem } } }, async (req, reply) => {
@@ -195,51 +280,8 @@ export function messageRoutes(db: Kysely<Database>, sealer: Sealer, mode: 'off' 
       const b = req.body
       if (!writesTo(me, b.audience.kind)) return reply.code(403).send(no)
       const as = me.role === 'commissioner' ? 'Group Commissioner' : me.role === 'committee' ? 'Group Committee' : undefined
-      const found = await membersOf(b.audience, sectionOf(req.me!))
-      if (typeof found === 'string') return reply.code(400).send({ error: found })
-      const { list } = await recipients(found.members)
-      if (!list.length) return reply.code(400).send({ error: 'Nobody in that group has an address on file.' })
-      const smsText = b.smsText.trim()
-      // An invitation: answer links (they open the event, signed in, and record the answer) and the calendar file.
-      const invited = b.inviteEventId ? await db.selectFrom('event').selectAll().where('id', '=', b.inviteEventId).executeTakeFirst() : undefined
-      if (b.inviteEventId && !invited) return reply.code(400).send({ error: 'no such event' })
-      // An event for leaders only is never announced to youth or their families.
-      if (invited?.leaders_only && found.members.some((m) => m.kind === 'youth')) return reply.code(400).send({ error: 'That event is for leaders only: send the invitation to leaders, the commissioner and the committee, not to youth.' })
-      const page = invited ? `${publicUrl}/events/${invited.id}` : ''
-      const links = invited ? `\n\nAre you coming?\nYes: ${page}?answer=yes\nMaybe: ${page}?answer=maybe\nNo: ${page}?answer=no` : ''
-      const file = invited ? { attachment_name: icsName(invited.title), attachment: eventIcs(invited, publicUrl.replace(/^https?:\/\//, ''), page) } : {}
-      // Each channel really sends only when IT has switched it on; otherwise it is held.
-      // An invitation is texted even with no text version written: the question on its own.
-      const asking = !!invited && takesAnswers(invited)
-      const by = b.channels ?? 'both'
-      if (by === 'sms' && !((smsText || asking) && list.some((r) => texted(r, b.urgent)))) return reply.code(400).send({ error: smsText || asking ? 'Nobody in that group takes texts.' : 'Write the text to send.' })
-      const on = await switchedOn(db, mode)
-      const statusOf = (channel: 'email' | 'sms') => (mode === 'test' ? ('test' as const) : on[channel] ? ('queued' as const) : ('held' as const))
-      const id = await db.transaction().execute(async (tx) => {
-        const m = await tx.insertInto('message').values({
-          subject: b.subject.trim(), body: b.body.trim(), sms_text: smsText, urgent: b.urgent,
-          audience: JSON.stringify(b.audience), audience_label: found.label, sent_by: me.id, sent_by_name: me.name, invite_event_id: invited?.id ?? null,
-        }).returning('id').executeTakeFirstOrThrow()
-        const rows = list.flatMap((r) => [
-          ...(by !== 'sms' ? [{ message_id: m.id, channel: 'email' as const, email: r.email, about: r.about.join(', '), status: statusOf('email') }] : []),
-          ...(by !== 'email' && (smsText || asking) && texted(r, b.urgent) ? [{ message_id: m.id, channel: 'sms' as const, email: r.email, about: r.about.join(', '), status: statusOf('sms') }] : []),
-        ])
-        await tx.insertInto('message_delivery').values(rows).execute()
-        // Exactly what each address gets: read in the test centre in test mode, handed to the sender otherwise.
-        const out = rows.filter((r) => r.status !== 'held')
-        // An invitation by text asks about each member, one at a time: the first question ends the text.
-        const asks = new Map<string, string>()
-        if (invited)
-          for (const r of out.filter((x) => x.channel === 'sms'))
-            asks.set(r.email, await startAsks(tx, r.email, list.find((x) => x.email === r.email)!.aboutIds, invited, m.id))
-        if (out.length) await tx.insertInto('wire').values(out.map((r) => r.channel === 'email'
-          ? { status: r.status as 'test' | 'queued', direction: 'out' as const, channel: r.channel, email: r.email, about: r.about, subject: `${b.urgent ? 'URGENT: ' : ''}${b.subject.trim()}`, body: emailBody(b.body.trim() + links, me.name, r.about, as), message_id: m.id, ...file }
-          : { status: r.status as 'test' | 'queued', direction: 'out' as const, channel: r.channel, email: r.email, about: r.about, subject: '', body: [smsText, asks.get(r.email)].filter(Boolean).join('\n\n') || b.subject.trim(), message_id: m.id })).execute()
-        return m.id
-      })
-      await audit(db, me, 'message sent', { message: id, audience: found.label, addresses: list.length, held: mode !== 'test' && !on.email && !on.sms })
-      kick()
-      return reply.code(201).send({ id })
+      const sent = await send({ me, name: me.name, as }, b, sectionOf(me))
+      return 'error' in sent ? reply.code(400).send(sent) : reply.code(201).send(sent)
     })
 
     // The commissioner and the committee see what they sent themselves; leaders with "messages" see everything.

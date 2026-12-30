@@ -133,6 +133,8 @@ export function feeRoutes(db: Kysely<Database>): FastifyPluginAsync {
         member_id: b.memberId, event_id: b.eventId, cents: b.cents, method: b.method, deposit: b.deposit, on_day: b.onDay,
         notes: b.notes.trim(), recorded_by: me.name, recorded_by_person: me.id, st_transaction_id: null, source: 'tracker',
       }).returning('id').executeTakeFirstOrThrow()
+      // An e-transfer the family said it sent is this one: it is not left waiting to be confirmed, and counted, a second time.
+      if (b.method === 'etransfer' && b.cents > 0) await db.updateTable('etransfer_notice').set({ status: 'received', payment_id: id, settled_by: me.name, settled_at: new Date() }).where('member_id', '=', b.memberId).where('status', '=', 'waiting').execute()
       await audit(db, me, b.cents > 0 ? 'payment recorded' : 'refund recorded', { payment: id, member: b.memberId, event: b.eventId, cents: b.cents })
       return reply.code(201).send({ id })
     })

@@ -2,10 +2,10 @@
 // server is started with VIEW_AS=on (or in development), and then only for a
 // person with "administer". The stand-ins are people with addresses under
 // test.invalid, a domain that can never be a real sign-in.
-import type { Kysely } from 'kysely'
-import { PERMISSIONS, type Me, type Persona, type Permission } from 'shared'
+import type { ExpressionBuilder, Kysely } from 'kysely'
+import { PERMISSIONS, effective, type Me, type Persona, type Permission } from 'shared'
 import type { Database } from './db.js'
-import { has } from './rules.js'
+import { has, inSection, scouterTicks } from './rules.js'
 
 const DOMAIN = 'test.invalid'
 
@@ -15,7 +15,8 @@ const FIXED: Record<string, { name: string; role: 'leader' | 'commissioner' | 'c
   debug: { name: 'Sees everything (test)', role: 'commissioner', permissions: PERMISSIONS.filter((p) => p !== 'tester') },
   committee: { name: 'Group Committee (test)', role: 'committee', permissions: [] },
   commissioner: { name: 'Group Commissioner (test)', role: 'commissioner', permissions: [] },
-  'leader-basic': { name: 'Leader, basic only (test)', role: 'leader', permissions: ['basic'] },
+  leader: { name: 'Senior Scouter (test)', role: 'leader', permissions: ['senior'] },
+  'leader-basic': { name: 'Scouter (test)', role: 'leader', permissions: [] },
 }
 
 /** Those who administer, and anyone given "tester" for the build. */
@@ -31,18 +32,19 @@ async function setPermissions(db: Kysely<Database>, id: number, permissions: Per
 
 async function standIn(db: Kysely<Database>, email: string, name: string, role: Me['role'], memberId: number | null = null) {
   return db.insertInto('person').values({ email, name, role, member_id: memberId })
-    .onConflict((oc) => oc.column('email').doUpdateSet({ name, role, member_id: memberId, active: true }))
+    .onConflict((oc) => oc.column('email').doUpdateSet({ name, role, active: true, ...(memberId === null ? {} : { member_id: memberId }) }))
     .returning('id').executeTakeFirstOrThrow()
 }
 
 /** Who the key stands for, or null when it names no one. */
 export async function resolvePersona(db: Kysely<Database>, key: string): Promise<Me | null> {
+  const scouter = await scouterTicks(db)
   const fixed = FIXED[key]
   if (fixed) {
     const email = `${key}@${DOMAIN}`
     const { id } = await standIn(db, email, fixed.name, fixed.role)
     await setPermissions(db, id, fixed.permissions)
-    return { id, email, name: fixed.name, role: fixed.role, permissions: fixed.permissions }
+    return { id, email, name: fixed.name, role: fixed.role, permissions: effective(fixed.role, fixed.permissions, scouter) }
   }
   // Someone who signs in: a stand-in with their role, permissions and roster entry, seeing what their address sees.
   const person = /^person:(\d+)$/.exec(key)
@@ -53,17 +55,17 @@ export async function resolvePersona(db: Kysely<Database>, key: string): Promise
     const name = `${real.name} (test)`
     const { id } = await standIn(db, `person-${real.id}@${DOMAIN}`, name, real.role, real.member_id)
     await setPermissions(db, id, permissions)
-    return { id, email: real.email, name, role: real.role, permissions }
+    return { id, email: real.email, name, role: real.role, permissions: effective(real.role, permissions, scouter) }
   }
-  // A leader on the roster who has no sign-in yet: as they would start, with basic access.
+  // A leader on the roster who has no sign-in yet: as they would start.
   const leader = /^leader:(\d+)$/.exec(key)
   if (leader) {
     const member = await db.selectFrom('member').select(['id', 'first_name', 'last_name']).where('id', '=', Number(leader[1])).where('kind', '=', 'leader').executeTakeFirst()
     if (!member) return null
     const name = `${member.first_name} ${member.last_name} (test)`.replace(/\s+/g, ' ')
     const { id } = await standIn(db, `leader-${member.id}@${DOMAIN}`, name, 'leader', member.id)
-    await setPermissions(db, id, ['basic'])
-    return { id, email: `leader-${member.id}@${DOMAIN}`, name, role: 'leader', permissions: ['basic'] }
+    await setPermissions(db, id, [])
+    return { id, email: `leader-${member.id}@${DOMAIN}`, name, role: 'leader', permissions: effective('leader', [], scouter) }
   }
   const youth = /^youth:(\d+)$/.exec(key)
   if (youth) {
@@ -94,20 +96,22 @@ function hash(s: string) {
   return h.toString(36)
 }
 
-/** Everyone the switcher offers. */
-export async function personas(db: Kysely<Database>, realId?: number): Promise<Persona[]> {
+/** Everyone the switcher offers: with a section, only that section's families, youth and leaders (the list is long otherwise). */
+export async function personas(db: Kysely<Database>, realId?: number, section?: number): Promise<Persona[]> {
+  const here = (eb: ExpressionBuilder<Database, 'member'>) => (section ? inSection(db, section)(eb) : eb.val(true))
   const viewers = await db.selectFrom('member_viewer').innerJoin('member', 'member.id', 'member_viewer.member_id')
-    .select(['member_viewer.email', 'member.id', 'member.first_name', 'member.last_name']).where('member.kind', '=', 'youth').where('member.status', '=', 'active')
+    .select(['member_viewer.email', 'member.id', 'member.first_name', 'member.last_name']).where('member.kind', '=', 'youth').where('member.status', '=', 'active').where(here)
     .orderBy('member.last_name').orderBy('member.first_name').execute()
   const families = new Map<string, string[]>()
   for (const v of viewers) families.set(v.email, [...(families.get(v.email) ?? []), `${v.first_name} ${v.last_name}`.trim()])
-  const youth = await db.selectFrom('member').select(['id', 'first_name', 'last_name']).where('kind', '=', 'youth').where('status', '=', 'active')
+  const youth = await db.selectFrom('member').select(['id', 'first_name', 'last_name']).where('kind', '=', 'youth').where('status', '=', 'active').where(here)
     .orderBy('last_name').orderBy('first_name').execute()
 
   // The roles first: one stand-in for each. A parent and a youth are a sample family and its first scout.
   const list: Persona[] = [
     { key: 'debug', name: 'Debug: sees everything', group: 'Roles' },
-    { key: 'leader-basic', name: 'Leader (basic access only)', group: 'Roles' },
+    { key: 'leader', name: 'Senior Scouter', group: 'Roles' },
+    { key: 'leader-basic', name: 'Scouter', group: 'Roles' },
     { key: 'commissioner', name: 'Group Commissioner', group: 'Roles' },
     { key: 'committee', name: 'Group Committee', group: 'Roles' },
   ]
@@ -118,11 +122,12 @@ export async function personas(db: Kysely<Database>, realId?: number): Promise<P
   // Then anyone in particular: the leaders and the commissioner who sign in, families, youth.
   const ROLE = { leader: 'Leader', commissioner: 'Group Commissioner', committee: 'Group Committee' } as const
   const signedUp = await db.selectFrom('person').select(['id', 'name', 'role', 'member_id']).where('role', 'in', ['leader', 'commissioner', 'committee']).where('email', 'not like', `%@${DOMAIN}`).where('active', '=', true).orderBy('role', 'desc').orderBy('name').execute()
-  for (const p of signedUp) if (p.id !== realId) list.push({ key: `person:${p.id}`, name: `${p.name} (${ROLE[p.role as keyof typeof ROLE]})`, group: 'A particular leader' })
+  const inHere = new Set(section ? (await db.selectFrom('member').select('id').where(here).execute()).map((m) => m.id) : [])
+  for (const p of signedUp) if (p.id !== realId && (!section || !p.member_id || inHere.has(p.member_id))) list.push({ key: `person:${p.id}`, name: `${p.name} (${ROLE[p.role as keyof typeof ROLE]})`, group: 'A particular leader' })
   // And the leaders on the roster who cannot sign in yet.
   const withSignIn = new Set((await db.selectFrom('person').select('member_id').where('member_id', 'is not', null).where('email', 'not like', `%@${DOMAIN}`).execute()).map((p) => p.member_id))
-  const rosterLeaders = await db.selectFrom('member').select(['id', 'first_name', 'last_name']).where('kind', '=', 'leader').where('status', '=', 'active').orderBy('last_name').orderBy('first_name').execute()
-  for (const m of rosterLeaders) if (!withSignIn.has(m.id)) list.push({ key: `leader:${m.id}`, name: `${m.first_name} ${m.last_name} (no sign-in yet: basic access)`.replace(/\s+/g, ' '), group: 'A particular leader' })
+  const rosterLeaders = await db.selectFrom('member').select(['id', 'first_name', 'last_name']).where('kind', '=', 'leader').where('status', '=', 'active').where(here).orderBy('last_name').orderBy('first_name').execute()
+  for (const m of rosterLeaders) if (!withSignIn.has(m.id)) list.push({ key: `leader:${m.id}`, name: `${m.first_name} ${m.last_name} (no sign-in yet)`.replace(/\s+/g, ' '), group: 'A particular leader' })
   const named = new Set<string>()
   for (const [email, kids] of families) if (!named.has(kids.join())) named.add(kids.join()), list.push({ key: `family:${email}`, name: `Parent of ${kids.join(', ')}`, group: 'A particular family' })
   for (const y of youth) list.push({ key: `youth:${y.id}`, name: `${y.first_name} ${y.last_name}`.trim(), group: 'A particular youth' })

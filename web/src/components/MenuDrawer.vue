@@ -62,7 +62,7 @@ watch(() => route.fullPath, () => { if (!pinned.value) close() })
         </RouterLink>
       </nav>
       <div class="drawer-foot">
-        <div class="segmented" role="radiogroup" aria-label="Theme">
+        <div class="ui-segmented" role="radiogroup" aria-label="Theme">
           <label v-for="[value, label] in THEMES" :key="value" :class="{ on: theme === value }">
             <input v-model="theme" type="radio" name="theme" :value="value" />{{ label }}
           </label>

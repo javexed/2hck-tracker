@@ -5,6 +5,7 @@ import type { EmergencyList } from 'shared'
 import { api, problemText } from '../api'
 import { when } from '../lib/dates'
 import { forgetFile, lastFile, saveFile } from '../lib/download'
+import { UiButton, UiNotice, UiPageHeading } from '../ui'
 
 const props = defineProps<{ id: number }>()
 const list = ref<EmergencyList | null>(null)
@@ -36,15 +37,14 @@ async function pdf(contacts = true) {
 
 <template>
   <p class="no-print"><RouterLink :to="`/events/${id}`">← Event</RouterLink> · <RouterLink :to="`/events/${id}/plan`">Edit the plan</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <template v-if="list">
-    <div class="heading">
-      <h1>Emergency response plan: contacts and health</h1>
-      <button type="button" class="no-print" :disabled="busy" @click="pdf()">{{ busy ? 'Preparing…' : 'Leaders\' copy with contacts (PDF)' }}</button>
-      <button type="button" class="no-print soft" :disabled="busy" @click="pdf(false)">Copy for approval (PDF)</button>
-      <button type="button" class="no-print soft" @click="print">Print this page</button>
-    </div>
-    <p v-if="lastFile" class="notice no-print" role="status">Saved to your downloads as <strong>{{ lastFile.name }}</strong>. Cannot find it? <a :href="lastFile.url" target="_blank" rel="noopener">Open it here</a>.</p>
+    <UiPageHeading title="Emergency response plan: contacts and health">
+      <UiButton class="no-print" :disabled="busy" @click="pdf()">{{ busy ? 'Preparing…' : 'Leaders\' copy with contacts (PDF)' }}</UiButton>
+      <UiButton variant="soft" class="no-print" :disabled="busy" @click="pdf(false)">Copy for approval (PDF)</UiButton>
+      <UiButton variant="soft" class="no-print" @click="print">Print this page</UiButton>
+    </UiPageHeading>
+    <UiNotice v-if="lastFile" tone="info" class="no-print">Saved to your downloads as <strong>{{ lastFile.name }}</strong>. Cannot find it? <a :href="lastFile.url" target="_blank" rel="noopener">Open it here</a>.</UiNotice>
     <dl class="facts">
       <dt>Outing</dt><dd>{{ list.event.title }}</dd>
       <dt>When</dt><dd>{{ when(list.event.startsAt, list.event.endsAt, list.event.allDay) }}</dd>

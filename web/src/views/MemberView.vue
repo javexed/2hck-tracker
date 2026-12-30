@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  ROLE_LABELS, STATUS_LABELS,
+  ROLE_LABELS, STATUS_LABELS, UNIFORM_SIZES,
   type MemberDetail, type MemberInput, type MemberKind, type MemberRole, type Patrol, type PrivateDetail,
 } from 'shared'
 import { api, problemText } from '../api'
@@ -13,6 +13,7 @@ import MemberNotes from '../components/MemberNotes.vue'
 import MemberPhoto from '../components/MemberPhoto.vue'
 import { useSession } from '../stores/session'
 import { toast } from '../lib/toast'
+import { UiButton, UiCheck, UiField, UiInput, UiNotice, UiPageHeading, ask } from '../ui'
 
 const props = defineProps<{ id?: number }>()
 const router = useRouter()
@@ -28,7 +29,7 @@ const DETAIL_LABELS: Record<PrivateDetail['kind'], string> = {
 
 const blank = (): MemberInput => ({
   firstName: '', lastName: '', kind: 'youth', role: 'scout', patrolId: null, status: 'active',
-  birthdate: null, joinedOn: null, leftOn: null, scoutingSince: null, membershipNumber: null, photoConsent: false,
+  birthdate: null, joinedOn: null, leftOn: null, scoutingSince: null, membershipNumber: null, photoConsent: false, uniformSize: '',
   emails: [], privateDetails: [],
 })
 
@@ -90,7 +91,7 @@ async function save() {
   else delete input.privateDetails
   try {
     if (familyEdit.value && props.id !== undefined) {
-      member.value = await api.saveFamilyDetails(props.id, { photoConsent: f.photoConsent, privateDetails: (f.privateDetails ?? []).filter((d) => d.value.trim()) })
+      member.value = await api.saveFamilyDetails(props.id, { photoConsent: f.photoConsent, uniformSize: f.uniformSize ?? '', privateDetails: (f.privateDetails ?? []).filter((d) => d.value.trim()) })
     } else if (props.id === undefined) {
       const added = await api.addMember(input)
       await router.replace(`/members/${added.id}`)
@@ -119,7 +120,7 @@ async function join(e: Event) {
   busy.value = false
 }
 async function leave(sectionId: number, name: string) {
-  if (!member.value || !confirm(`Take ${member.value.firstName} off ${name}? Their record and history stay.`)) return
+  if (!member.value || !(await ask({ title: `Take ${member.value.firstName} off ${name}?`, body: 'Their record and history stay.', yes: 'Take off' }))) return
   busy.value = true
   try { member.value.stays = await api.removeFromSection(member.value.id, sectionId); toast(`Taken off ${name}.`) } catch (x) { problem.value = problemText(x) }
   busy.value = false
@@ -130,15 +131,14 @@ const addDetail = (kind: PrivateDetail['kind']) => (form.value.privateDetails ??
 
 <template>
   <p v-if="!scout"><RouterLink to="/members">← {{ session.seesRoster ? 'Members' : 'My family' }}</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
 
   <template v-if="!editing && member">
-    <div class="heading">
-      <MemberPhoto :key="`photo-${member.id}`" :member-id="member.id" :has="!!member.hasPhoto" :may-change="!!member.photoEdit" />
-      <h1>{{ member.firstName }} {{ member.lastName }}</h1>
-      <button v-if="canEdit" type="button" @click="edit">Edit</button>
-      <button v-else-if="familyEdit" type="button" @click="edit">Update contact and health details</button>
-    </div>
+    <UiPageHeading :title="`${member.firstName} ${member.lastName}`">
+      <template #icon><MemberPhoto :key="`photo-${member.id}`" :member-id="member.id" :has="!!member.hasPhoto" :may-change="!!member.photoEdit" /></template>
+      <UiButton v-if="canEdit" @click="edit">Edit</UiButton>
+      <UiButton v-else-if="familyEdit" @click="edit">Update contact and health details</UiButton>
+    </UiPageHeading>
     <MemberProgress v-if="scout" :key="member.id" :member-id="member.id" />
     <component :is="scout ? 'details' : 'div'" class="about">
     <summary v-if="scout">My details</summary>
@@ -148,8 +148,8 @@ const addDetail = (kind: PrivateDetail['kind']) => (form.value.privateDetails ??
       <template v-if="member.stays && (member.stays.length > 1 || adult)">
         <dt>{{ adult ? 'Helps in' : 'In' }}</dt>
         <dd class="stays">
-          <span v-for="s in member.stays" :key="s.sectionId" class="tag stay" :data-section="KEYS[s.sectionId]">{{ s.name }}<button v-if="!s.home" type="button" class="link" :disabled="busy" :aria-label="`Take ${member.firstName} off ${s.name}`" @click="leave(s.sectionId, s.name)">×</button></span>
-          <select v-if="adult && elsewhere.length" class="short" aria-label="Add to another section" :disabled="busy" @change="join($event)">
+          <span v-for="s in member.stays" :key="s.sectionId" class="tag stay" :data-section="KEYS[s.sectionId]">{{ s.name }}<UiButton v-if="!s.home" variant="link" :disabled="busy" :aria-label="`Take ${member.firstName} off ${s.name}`" @click="leave(s.sectionId, s.name)">×</UiButton></span>
+          <select v-if="adult && elsewhere.length" class="ui-input short" aria-label="Add to another section" :disabled="busy" @change="join($event)">
             <option value="">Also helps in…</option>
             <option v-for="s in elsewhere" :key="s.id" :value="s.id">{{ s.name }}</option>
           </select>
@@ -161,7 +161,9 @@ const addDetail = (kind: PrivateDetail['kind']) => (form.value.privateDetails ??
       <template v-if="member.leftOn"><dt>Left</dt><dd>{{ member.leftOn }}</dd></template>
       <template v-if="member.scoutingSince"><dt>In Scouting since</dt><dd>{{ member.scoutingSince }}</dd></template>
       <template v-if="member.membershipNumber"><dt>Membership no.</dt><dd>{{ member.membershipNumber }}</dd></template>
+      <template v-if="member.registration"><dt>MyScouts</dt><dd>{{ [member.registration.status, member.registration.year, member.registration.renewedNextYear === true ? 'renewed for next year' : member.registration.renewedNextYear === false ? 'not renewed for next year' : ''].filter(Boolean).join(', ') }} <span class="quiet">(as of {{ member.registration.seenOn }})</span></dd></template>
       <template v-if="member.kind === 'youth'"><dt>Photo consent</dt><dd>{{ member.photoConsent ? 'Yes' : 'No' }}</dd></template>
+      <template v-if="member.uniformSize"><dt>Uniform size</dt><dd>{{ member.uniformSize }}</dd></template>
       <template v-if="member.emails.length">
         <dt>Email</dt>
         <dd><div v-for="e in member.emails" :key="e.email">{{ e.email }}</div></dd>
@@ -179,71 +181,77 @@ const addDetail = (kind: PrivateDetail['kind']) => (form.value.privateDetails ??
   </template>
 
   <form v-else-if="editing" class="form" @submit.prevent="save">
-    <h1>{{ props.id === undefined ? `Add member${session.inSection}` : familyEdit ? `${form.firstName}: contact and health details` : 'Edit member' }}</h1>
+    <UiPageHeading :title="props.id === undefined ? `Add member${session.inSection}` : familyEdit ? `${form.firstName}: contact and health details` : 'Edit member'" />
     <template v-if="!familyEdit">
     <div class="row">
-      <label>First name<input v-model="form.firstName" required maxlength="80" /></label>
-      <label>Last name<input v-model="form.lastName" maxlength="80" /></label>
+      <UiInput v-model="form.firstName" required maxlength="80" label="First name" />
+      <UiInput v-model="form.lastName" maxlength="80" label="Last name" :required="false" />
     </div>
     <div class="row">
-      <label>Role
-        <select v-model="form.role">
+      <UiField v-slot="fl" label="Role"><select :id="fl.id" class="ui-input" v-model="form.role">
           <option v-for="(_label, role) in ROLE_LABELS" :key="role" :value="role">{{ session.roleLabel(role) }}</option>
-        </select>
-      </label>
-      <label v-if="KIND_OF[form.role] === 'youth' && patrols.length">Patrol
-        <select v-model="form.patrolId">
+        </select></UiField>
+      <UiField v-if="KIND_OF[form.role] === 'youth' && patrols.length" v-slot="fl" label="Patrol"><select :id="fl.id" class="ui-input" v-model="form.patrolId">
           <option :value="null">None</option>
           <option v-for="p in patrols" :key="p.id" :value="p.id">{{ p.name }}</option>
-        </select>
-      </label>
-      <label>Status
-        <select v-model="form.status">
+        </select></UiField>
+      <UiField v-slot="fl" label="Status"><select :id="fl.id" class="ui-input" v-model="form.status">
           <option v-for="(label, status) in STATUS_LABELS" :key="status" :value="status">{{ label }}</option>
-        </select>
-      </label>
+        </select></UiField>
     </div>
     <div class="row">
-      <label v-if="KIND_OF[form.role] === 'youth'">Born<input v-model="form.birthdate" type="date" /></label>
-      <label>Joined<input v-model="form.joinedOn" type="date" /></label>
-      <label v-if="form.status !== 'active'">Left<input v-model="form.leftOn" type="date" /></label>
-      <label>In Scouting since<input v-model="form.scoutingSince" type="date" /></label>
+      <UiInput v-if="KIND_OF[form.role] === 'youth'" v-model="form.birthdate" type="date" label="Born" :required="false" />
+      <UiInput v-model="form.joinedOn" type="date" label="Joined" :required="false" />
+      <UiInput v-if="form.status !== 'active'" v-model="form.leftOn" type="date" label="Left" :required="false" />
+      <UiInput v-model="form.scoutingSince" type="date" label="In Scouting since" :required="false" />
     </div>
     <div class="row">
-      <label>Membership no.<input v-model="form.membershipNumber" maxlength="40" /></label>
-      <label v-if="KIND_OF[form.role] === 'youth'" class="check"><input v-model="form.photoConsent" type="checkbox" /> Photo consent</label>
+      <UiInput v-model="form.membershipNumber" maxlength="40" label="Membership no." :required="false" />
+      <UiField v-slot="fl" label="Uniform size"><select :id="fl.id" class="ui-input" v-model="form.uniformSize">
+          <option value="">Not said</option>
+          <option v-if="form.uniformSize && !(UNIFORM_SIZES as readonly string[]).includes(form.uniformSize)" :value="form.uniformSize">{{ form.uniformSize }}</option>
+          <option v-for="u in UNIFORM_SIZES" :key="u" :value="u">{{ u }}</option>
+        </select></UiField>
+      <UiCheck v-if="KIND_OF[form.role] === 'youth'" v-model="form.photoConsent">Photo consent</UiCheck>
     </div>
 
     <fieldset>
       <legend>Email</legend>
       <div v-for="(e, i) in form.emails" :key="i" class="row tight">
-        <input v-model="e.email" type="email" aria-label="Email" maxlength="200" />
-        <label v-if="session.may('private')" class="check"><input v-model="e.private" type="checkbox" /> Private</label>
-        <button type="button" class="link" @click="form.emails.splice(i, 1)">Remove</button>
+        <input class="ui-input" v-model="e.email" type="email" aria-label="Email" maxlength="200" />
+        <UiCheck v-if="session.may('private')" v-model="e.private">Private</UiCheck>
+        <UiButton variant="link" @click="form.emails.splice(i, 1)">Remove</UiButton>
       </div>
-      <button type="button" class="link" @click="form.emails.push({ email: '', private: false })">Add email</button>
+      <UiButton variant="link" @click="form.emails.push({ email: '', private: false })">Add email</UiButton>
     </fieldset>
 
     </template>
-    <label v-else class="check"><input v-model="form.photoConsent" type="checkbox" /> Photo consent</label>
+    <template v-else>
+      <UiCheck v-model="form.photoConsent">Photo consent</UiCheck>
+      <div class="row"><UiField v-slot="fl" label="Uniform size"><select :id="fl.id" class="ui-input" v-model="form.uniformSize">
+          <option value="">Not said</option>
+          <option v-if="form.uniformSize && !(UNIFORM_SIZES as readonly string[]).includes(form.uniformSize)" :value="form.uniformSize">{{ form.uniformSize }}</option>
+          <option v-for="u in UNIFORM_SIZES" :key="u" :value="u">{{ u }}</option>
+        </select></UiField></div>
+    </template>
 
     <fieldset v-if="canEditPrivate">
       <legend>{{ familyEdit ? 'Phone numbers, address, health, allergies, diet' : 'Private details' }}</legend>
       <div v-for="(d, i) in form.privateDetails" :key="i" class="row tight">
         <span class="kind">{{ DETAIL_LABELS[d.kind] }}</span>
-        <textarea v-if="d.kind !== 'phone'" v-model="d.value" rows="2" :aria-label="DETAIL_LABELS[d.kind]" maxlength="2000" />
-        <input v-else v-model="d.value" type="tel" aria-label="Phone" maxlength="40" />
-        <input v-model="d.label" placeholder="Label" aria-label="Label" maxlength="80" class="short" />
-        <button type="button" class="link" @click="form.privateDetails!.splice(i, 1)">Remove</button>
+        <textarea class="ui-input" v-if="d.kind !== 'phone'" v-model="d.value" rows="2" :aria-label="DETAIL_LABELS[d.kind]" maxlength="2000" />
+        <input class="ui-input" v-else v-model="d.value" type="tel" aria-label="Phone" maxlength="40" />
+        <input v-model="d.label" placeholder="Label" aria-label="Label" maxlength="80" class="ui-input short" />
+        <UiButton variant="link" @click="form.privateDetails!.splice(i, 1)">Remove</UiButton>
       </div>
       <div class="row tight">
-        <button v-for="(label, kind) in DETAIL_LABELS" :key="kind" type="button" class="link" @click="addDetail(kind)">Add {{ label.toLowerCase() }}</button>
+        <UiButton v-for="(label, kind) in DETAIL_LABELS" :key="kind" variant="link" @click="addDetail(kind)">Add {{ label.toLowerCase() }}</UiButton>
       </div>
     </fieldset>
 
     <div class="row">
-      <button type="submit" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
-      <button type="button" class="link" @click="cancel">Cancel</button>
+      <UiButton type="submit" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</UiButton>
+      <UiButton variant="link" @click="cancel">Cancel</UiButton>
     </div>
   </form>
 </template>

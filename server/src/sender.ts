@@ -123,13 +123,37 @@ export function sendsVia(rows: { provider: string; enabled: boolean; details: Re
 const TRIES = 3
 let draining = false
 /** Hand every waiting email and text to its provider. One run at a time; a second call while one runs does nothing. */
+/**
+ * The day's digest: the emails that waited for it, for each address, become one. With a single one it goes as it is.
+ * Returns how many emails were folded into another.
+ */
+export async function combineDigests(db: Kysely<Database>, now = new Date()): Promise<number> {
+  const due = await db.selectFrom('wire').select(['id', 'email', 'subject', 'body', 'message_id']).where('status', '=', 'queued').where('direction', '=', 'out').where('channel', '=', 'email').where('digest', '=', true).where('not_before', '<=', now).orderBy('id').execute()
+  let folded = 0
+  const byEmail = new Map<string, typeof due>()
+  for (const w of due) byEmail.set(w.email, [...(byEmail.get(w.email) ?? []), w])
+  for (const [, rows] of byEmail) {
+    const [first, ...rest] = rows
+    if (!rest.length) { await db.updateTable('wire').set({ digest: false }).where('id', '=', first!.id).execute(); continue }
+    const body = rows.map((w, i) => `${i + 1}. ${w.subject}\n\n${w.body}`).join('\n\n────────\n\n')
+    await db.transaction().execute(async (tx) => {
+      await tx.updateTable('wire').set({ digest: false, subject: `Today from your Scouters: ${rows.length} messages`, body, attachment_name: '', attachment: '' }).where('id', '=', first!.id).execute()
+      await tx.updateTable('wire').set({ status: 'sent', digest: false, provider_id: `digest:${first!.id}`, error: '' }).where('id', 'in', rest.map((w) => w.id)).execute()
+      for (const w of rest) if (w.message_id) await tx.updateTable('message_delivery').set({ status: 'sent', detail: 'Sent in the day’s digest.', at: now }).where('message_id', '=', w.message_id).where('channel', '=', 'email').where('email', '=', w.email).execute()
+    })
+    folded += rest.length
+  }
+  return folded
+}
+
 export async function drain(db: Kysely<Database>, sealer: Sealer, f: Fetch = fetch): Promise<number> {
   if (draining) return 0
   draining = true
   let done = 0
   try {
     for (;;) {
-      const batch = await db.selectFrom('wire').selectAll().where('status', '=', 'queued').where('direction', '=', 'out').orderBy('id').limit(25).execute()
+      await combineDigests(db)
+      const batch = await db.selectFrom('wire').selectAll().where('status', '=', 'queued').where('direction', '=', 'out').where((eb) => eb.or([eb('not_before', 'is', null), eb('not_before', '<=', new Date())])).orderBy('id').limit(25).execute()
       if (!batch.length) break
       const p = await providers(db, sealer)
       let retrying = 0

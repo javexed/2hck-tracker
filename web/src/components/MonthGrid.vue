@@ -3,6 +3,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Birthday, EventSummary, Section } from 'shared'
 import { dayKey, nextDay, startTime, when } from '../lib/dates'
+import { UiButton, UiTag } from '../ui'
 
 // With sections given, each event is in its section's colour (the section in view when it is on that calendar too).
 const props = defineProps<{ events: EventSummary[]; birthdays?: Birthday[]; sections?: Section[]; section?: number }>()
@@ -73,7 +74,7 @@ const pickedTitle = computed(() => picked.value && new Date(`${picked.value}T12:
     <button type="button" class="icon-button" aria-label="Previous month" @click="move(-1)">‹</button>
     <h2>{{ title }}</h2>
     <button type="button" class="icon-button" aria-label="Next month" @click="move(1)">›</button>
-    <button v-if="shown !== todayKey.slice(0, 7)" type="button" class="link" @click="shown = todayKey.slice(0, 7)">Today</button>
+    <UiButton v-if="shown !== todayKey.slice(0, 7)" variant="link" @click="shown = todayKey.slice(0, 7)">Today</UiButton>
   </div>
   <div class="month" role="grid" :aria-label="title">
     <div class="weekdays" role="row"><span v-for="w in ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']" :key="w" role="columnheader">{{ w }}</span></div>
@@ -86,7 +87,7 @@ const pickedTitle = computed(() => picked.value && new Date(`${picked.value}T12:
         <span class="date">{{ c.day }}</span>
         <RouterLink
           v-for="e in byDay.get(c.key) ?? []" :key="e.id" :to="`/events/${e.id}`" class="chip" :data-section="keyOf(e)"
-          :class="[e.status, { going: going(e), leaders: e.leadersOnly }]" :title="`${e.title}${e.leadersOnly ? ' · leaders only' : ''} · ${when(e.startsAt, e.endsAt, e.allDay)}`" @click.stop
+          :class="[e.status, { going: going(e), leaders: e.leadersOnly }]" :title="`${e.title}${e.leadersOnly ? ' · leaders only' : e.adultsOnly ? ' · adults' : ''} · ${when(e.startsAt, e.endsAt, e.allDay)}`" @click.stop
         >{{ label(e, c.key) }}</RouterLink>
         <RouterLink v-for="b in born(c.key)" :key="`b${b.memberId}`" :to="`/members/${b.memberId}`" class="chip birthday" :title="said(b)" @click.stop>{{ said({ ...b, name: b.name.split(' ')[0]! }) }}</RouterLink>
         <span class="dots" aria-hidden="true"><i v-for="b in born(c.key)" :key="`b${b.memberId}`" class="birthday" /><i v-for="e in byDay.get(c.key) ?? []" :key="e.id" :class="e.status" :data-section="keyOf(e)" /></span>
@@ -96,11 +97,11 @@ const pickedTitle = computed(() => picked.value && new Date(`${picked.value}T12:
   <section v-if="picked" ref="dayList" tabindex="-1" class="day-list" :aria-label="pickedTitle ?? ''">
     <h3>{{ pickedTitle }}</h3>
     <ul class="events">
-      <li v-for="b in born(picked)" :key="`b${b.memberId}`"><RouterLink :to="`/members/${b.memberId}`" class="event-title">{{ said(b) }}</RouterLink> <span class="tag">Birthday</span></li>
+      <li v-for="b in born(picked)" :key="`b${b.memberId}`"><RouterLink :to="`/members/${b.memberId}`" class="event-title">{{ said(b) }}</RouterLink> <UiTag>Birthday</UiTag></li>
       <li v-for="e in pickedEvents" :key="e.id" :class="{ cancelled: e.status === 'cancelled' }">
         <RouterLink :to="`/events/${e.id}`" class="event-title">{{ e.title }}</RouterLink>
-        <span v-if="e.status !== 'scheduled'" class="tag">{{ e.status === 'cancelled' ? 'Cancelled' : 'Tentative' }}</span>
-        <span v-if="e.leadersOnly" class="tag">Leaders only</span>
+        <UiTag v-if="e.status !== 'scheduled'">{{ e.status === 'cancelled' ? 'Cancelled' : 'Tentative' }}</UiTag>
+        <UiTag v-if="e.leadersOnly">Leaders only</UiTag><UiTag v-else-if="e.adultsOnly">Adults</UiTag>
         <div class="quiet">{{ when(e.startsAt, e.endsAt, e.allDay) }}<template v-if="e.location"> · {{ e.location }}</template></div>
       </li>
     </ul>

@@ -17,7 +17,9 @@ beforeAll(async () => {
   t = await setup('roster')
   await t.person('admin@example.com', 'leader', ['administer', 'basic', 'private'])
   await t.person('basic@example.com', 'leader', ['basic'])
-  await t.person('badges@example.com', 'leader', ['badges'])
+  // One level of leader: every leader sees the roster and private details. The commissioner and the committee have only what is ticked.
+  await t.person('badges@example.com', 'committee', ['badges'])
+  await t.person('roster@example.com', 'committee', ['basic'])
   await t.person('parent@example.com', 'parent')
   const a = await t.as('admin@example.com', 'POST', '/api/members', scout('Alex', { privateDetails: details }))
   expect(a.statusCode).toBe(201)
@@ -32,7 +34,7 @@ describe('the roster', () => {
     const res = await t.as('basic@example.com', 'GET', '/api/members')
     expect(res.json().map((m: { firstName: string }) => m.firstName).sort()).toEqual(['Alex', 'Blake'])
   })
-  it('is empty for a leader without basic details, and just their own youth for a parent', async () => {
+  it('is empty for someone without basic details, and just their own youth for a parent', async () => {
     expect((await t.as('badges@example.com', 'GET', '/api/members')).json()).toEqual([])
     expect((await t.as('parent@example.com', 'GET', '/api/members')).json().map((m: { id: number }) => m.id)).toEqual([youthId])
   })
@@ -53,10 +55,13 @@ describe('private details', () => {
     const looks = await t.db.selectFrom('audit').select('action').where('action', '=', 'private details viewed').execute()
     expect(looks.length).toBe(2)
   })
-  it('are hidden from a leader with only basic details, with the private address too', async () => {
-    const m = (await t.as('basic@example.com', 'GET', `/api/members/${youthId}`)).json()
+  it('are hidden from someone with only basic details, with the private address too; every leader sees them', async () => {
+    const m = (await t.as('roster@example.com', 'GET', `/api/members/${youthId}`)).json()
     expect(m.privateDetails).toBeNull()
     expect(m.emails).toEqual([{ email: 'family@example.com', private: false }])
+    const seen = (await t.as('basic@example.com', 'GET', `/api/members/${youthId}`)).json()
+    expect(seen.privateDetails).toEqual(details)
+    expect(seen.emails).toEqual([{ email: 'family@example.com', private: false }, { email: 'secret@example.com', private: true }])
   })
 })
 
@@ -64,7 +69,17 @@ describe('changing the roster', () => {
   it('needs "administer"', async () => {
     expect((await t.as('basic@example.com', 'POST', '/api/members', scout('Casey'))).statusCode).toBe(403)
     expect((await t.as('parent@example.com', 'PUT', `/api/members/${youthId}`, scout('Alexandra'))).statusCode).toBe(403)
-    expect((await t.as('basic@example.com', 'POST', '/api/patrols', { name: 'Wolves' })).statusCode).toBe(403)
+    expect((await t.as('basic@example.com', 'PUT', `/api/members/${youthId}`, scout('Alexandra'))).statusCode).toBe(403)
+    for (const who of ['roster@example.com', 'parent@example.com']) expect((await t.as(who, 'POST', '/api/patrols', { name: 'Wolves' })).statusCode).toBe(403)
+  })
+  it('lets any leader name, rename and remove a patrol', async () => {
+    const made = await t.as('basic@example.com', 'POST', '/api/patrols', { name: 'Foxes' })
+    expect(made.statusCode).toBe(201)
+    const id = made.json().id
+    expect((await t.as('roster@example.com', 'PUT', `/api/patrols/${id}`, { name: 'Hawks' })).statusCode).toBe(403)
+    expect((await t.as('basic@example.com', 'PUT', `/api/patrols/${id}`, { name: 'Hawks' })).json()).toEqual({ id, name: 'Hawks' })
+    expect((await t.as('roster@example.com', 'DELETE', `/api/patrols/${id}`)).statusCode).toBe(403)
+    expect((await t.as('basic@example.com', 'DELETE', `/api/patrols/${id}`)).statusCode).toBe(204)
   })
   it('puts a youth in a patrol, and a patrol name is taken once', async () => {
     const patrol = (await t.as('admin@example.com', 'POST', '/api/patrols', { name: 'Wolves' })).json()
@@ -75,12 +90,17 @@ describe('changing the roster', () => {
   })
   it('moves a member between patrols without the member form', async () => {
     const owls = (await t.as('admin@example.com', 'POST', '/api/patrols', { name: 'Owls' })).json()
-    expect((await t.as('basic@example.com', 'PUT', `/api/patrols/${owls.id}/members/${youthId}`)).statusCode).toBe(403)
+    for (const who of ['roster@example.com', 'parent@example.com']) expect((await t.as(who, 'PUT', `/api/patrols/${owls.id}/members/${youthId}`)).statusCode).toBe(403)
     expect((await t.as('admin@example.com', 'PUT', `/api/patrols/99999/members/${youthId}`)).statusCode).toBe(404)
     expect((await t.as('admin@example.com', 'PUT', `/api/patrols/${owls.id}/members/${youthId}`)).statusCode).toBe(204)
     expect((await t.as('admin@example.com', 'GET', `/api/members/${youthId}`)).json().patrolId).toBe(owls.id)
-    expect((await t.as('basic@example.com', 'DELETE', `/api/members/${youthId}/patrol`)).statusCode).toBe(403)
+    for (const who of ['roster@example.com', 'parent@example.com']) expect((await t.as(who, 'DELETE', `/api/members/${youthId}/patrol`)).statusCode).toBe(403)
     expect((await t.as('admin@example.com', 'DELETE', `/api/members/${youthId}/patrol`)).statusCode).toBe(204)
+    expect((await t.as('admin@example.com', 'GET', `/api/members/${youthId}`)).json().patrolId).toBeNull()
+    // Any leader moves people between patrols.
+    expect((await t.as('basic@example.com', 'PUT', `/api/patrols/${owls.id}/members/${youthId}`)).statusCode).toBe(204)
+    expect((await t.as('admin@example.com', 'GET', `/api/members/${youthId}`)).json().patrolId).toBe(owls.id)
+    expect((await t.as('basic@example.com', 'DELETE', `/api/members/${youthId}/patrol`)).statusCode).toBe(204)
     expect((await t.as('admin@example.com', 'GET', `/api/members/${youthId}`)).json().patrolId).toBeNull()
   })
   it('refuses bad input', async () => {

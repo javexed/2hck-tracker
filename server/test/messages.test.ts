@@ -11,6 +11,9 @@ beforeAll(async () => {
   await t.person('writer@example.com', 'leader', ['basic', 'messages'])
   await t.person('medic@example.com', 'leader', ['basic', 'messages', 'private'])
   await t.person('leader@example.com', 'leader', ['basic'])
+  // Every leader writes to the troop and sees private details; these two, not being leaders, have only what is ticked.
+  await t.person('roster@example.com', 'committee', ['basic'])
+  await t.person('clerk@example.com', 'committee', ['basic', 'messages'])
   await t.person('mum@example.com', 'parent')
   patrol = (await t.db.insertInto('patrol').values({ name: 'Owls' }).returning('id').executeTakeFirstOrThrow()).id
   const m = await t.db.insertInto('member').values([
@@ -32,10 +35,10 @@ describe('how to reach me', () => {
     expect([phoneOf('(905) 555-0123'), phoneOf('1 905 555 0123'), phoneOf('555-0123'), phoneOf('123-456-7890')]).toEqual(['+19055550123', '+19055550123', null, null])
   })
   it('starts as email only, and texts need a number', async () => {
-    expect((await t.as('mum@example.com', 'GET', '/api/contact')).json()).toEqual({ email: 'mum@example.com', sms: 'none', phone: '' })
+    expect((await t.as('mum@example.com', 'GET', '/api/contact')).json()).toEqual({ email: 'mum@example.com', sms: 'none', phone: '', reminders: 'on', digest: false, quiet: true })
     expect((await t.as('mum@example.com', 'PUT', '/api/contact', { sms: 'urgent', phone: '' })).statusCode).toBe(400)
     expect((await t.as('mum@example.com', 'PUT', '/api/contact', { sms: 'urgent', phone: 'call me' })).statusCode).toBe(400)
-    expect((await t.as('mum@example.com', 'PUT', '/api/contact', { sms: 'urgent', phone: '905 555 0123' })).json()).toEqual({ email: 'mum@example.com', sms: 'urgent', phone: '905-555-0123' })
+    expect((await t.as('mum@example.com', 'PUT', '/api/contact', { sms: 'urgent', phone: '905 555 0123' })).json()).toEqual({ email: 'mum@example.com', sms: 'urgent', phone: '905-555-0123', reminders: 'on', digest: false, quiet: true })
     const row = await t.db.selectFrom('contact_preference').selectAll().where('email', '=', 'mum@example.com').executeTakeFirstOrThrow()
     expect(row.consent_at).toBeInstanceOf(Date)
     expect(row.phone!.toString('latin1')).not.toContain('9055550123') // sealed at rest
@@ -45,7 +48,8 @@ describe('how to reach me', () => {
 describe('messages', () => {
   const input = (audience: object, more: object = {}) => ({ audience, subject: 'Hike on Saturday', body: 'Meet at the hall at 9.', smsText: 'Hike Sat 9am at the hall', urgent: false, ...more })
   it('are for leaders with "messages" only', async () => {
-    expect((await t.as('leader@example.com', 'POST', '/api/messages/preview', { kind: 'everyone' })).statusCode).toBe(403)
+    expect((await t.as('roster@example.com', 'POST', '/api/messages/preview', { kind: 'everyone' })).statusCode).toBe(403)
+    expect((await t.as('leader@example.com', 'POST', '/api/messages/preview', { kind: 'everyone' })).statusCode).toBe(200)
     expect((await t.as('mum@example.com', 'POST', '/api/messages', input({ kind: 'everyone' }))).statusCode).toBe(403)
     expect((await t.as('mum@example.com', 'GET', '/api/messages')).statusCode).toBe(403)
   })
@@ -64,7 +68,7 @@ describe('messages', () => {
     const urgent = (await t.as('writer@example.com', 'POST', '/api/messages', input({ kind: 'families' }, { urgent: true }))).json()
     const list = (await t.as('writer@example.com', 'GET', '/api/messages')).json()
     expect(list.map((m: { id: number; emails: number; texts: number; held: boolean }) => [m.id, m.emails, m.texts, m.held])).toEqual([[urgent.id, 3, 1, true], [plain.id, 3, 0, true]])
-    const seen = (await t.as('writer@example.com', 'GET', `/api/messages/${urgent.id}`)).json()
+    const seen = (await t.as('clerk@example.com', 'GET', `/api/messages/${urgent.id}`)).json()
     expect(seen.deliveries.map((d: { channel: string; to: string; status: string }) => `${d.channel} ${d.to} ${d.status}`)).toEqual([
       'email a•••@example.com held', 'email d•••@example.com held', 'email m•••@example.com held', 'sms •••-•••-0123 held',
     ])

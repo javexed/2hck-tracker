@@ -3,6 +3,7 @@
 import { computed, onMounted, ref } from 'vue'
 import type { BadgeDetail, BadgeSummary } from 'shared'
 import { api } from '../api'
+import { UiButton, UiField } from '../ui'
 
 const ids = defineModel<string[]>({ required: true })
 const props = defineProps<{ badgeIds: string[] }>()
@@ -37,19 +38,17 @@ onMounted(async () => {
 
 <template>
   <div v-for="b in picked" :key="b.id" class="badge-pick">
-    <div class="heading"><strong>{{ b.name }}</strong><button type="button" class="link" @click="drop(b)">Remove</button></div>
+    <div class="heading"><strong>{{ b.name }}</strong><UiButton variant="link" @click="drop(b)">Remove</UiButton></div>
     <ul class="plain-checks">
       <li v-for="r in tickable(b)" :key="r.id">
         <label class="check"><input type="checkbox" :checked="ids.includes(r.id)" @change="tick(r.id, ($event.target as HTMLInputElement).checked)" /> <span><strong>{{ r.code }}</strong> {{ plain(r.text) }}</span></label>
       </li>
     </ul>
   </div>
-  <label>Add a badge
-    <select v-model="adding" @change="addBadge(adding)">
+  <UiField v-slot="fl" label="Add a badge"><select :id="fl.id" class="ui-input" v-model="adding" @change="addBadge(adding)">
       <option value="">Choose…</option>
       <optgroup v-for="g in groups" :key="g.label" :label="g.label">
         <option v-for="b in g.badges" :key="b.id" :value="b.id">{{ b.name }}</option>
       </optgroup>
-    </select>
-  </label>
+    </select></UiField>
 </template>

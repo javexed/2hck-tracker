@@ -67,7 +67,6 @@ export function testCentreRoutes(db: Kysely<Database>, sealer: Sealer): FastifyP
       if (existing) {
         // A leader answering a family's conversation answers as the team.
         const isTeam = !!person && person.role === 'leader' && existing.started_by_email !== item.email
-          && !!(await db.selectFrom('permission').select('permission').where('person_id', '=', person.id).where('permission', '=', 'messages').executeTakeFirst())
         await db.insertInto('thread_message').values({ thread_id: existing.id, from_team: isTeam, person_id: person?.id ?? null, author, body }).execute()
         const now = await db.updateTable('thread').set({ status: isTeam ? 'answered' : 'waiting', updated_at: new Date() }).where('id', '=', existing.id).returningAll().executeTakeFirstOrThrow()
         await notify(db, 'test', now, { fromTeam: isTeam, author, authorEmail: item.email, body })

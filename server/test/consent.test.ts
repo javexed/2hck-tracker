@@ -10,6 +10,8 @@ beforeAll(async () => {
   t = await setup('consent')
   await t.person('leader@example.com', 'leader', ['basic'])
   await t.person('medic@example.com', 'leader', ['basic', 'private'])
+  // Every leader sees private details; a committee member given the roster alone does not.
+  await t.person('roster@example.com', 'committee', ['basic'])
   await t.person('parent@example.com', 'parent')
   const m = await t.db.insertInto('member').values([{ first_name: 'Ana', last_name: 'A', kind: 'youth', role: 'scout' }, { first_name: 'Ben', last_name: 'B', kind: 'youth', role: 'scout' }]).returning('id').execute()
   ;[ana, ben] = m.map((x) => x.id) as [number, number]
@@ -42,10 +44,10 @@ describe('consent forms', () => {
     expect((await t.as('parent@example.com', 'PUT', `/api/events/${eventId}/consent/${ana}`, sign)).statusCode).toBe(204)
   })
   it('show leaders who signed, and the details only with "private", sealed at rest', async () => {
-    const list = (await t.as('leader@example.com', 'GET', `/api/events/${eventId}/consent`)).json()
+    const list = (await t.as('roster@example.com', 'GET', `/api/events/${eventId}/consent`)).json()
     expect(list.people.map((p: { firstName: string; signed: { by: string } | null }) => [p.firstName, p.signed?.by ?? null])).toEqual([['Ana', 'Pat Parent'], ['Ben', null]])
-    expect((await t.as('leader@example.com', 'GET', `/api/events/${eventId}/consent/${ana}`)).statusCode).toBe(404)
-    const view = (await t.as('medic@example.com', 'GET', `/api/events/${eventId}/consent/${ana}`)).json()
+    expect((await t.as('roster@example.com', 'GET', `/api/events/${eventId}/consent/${ana}`)).statusCode).toBe(404)
+    const view = (await t.as('leader@example.com', 'GET', `/api/events/${eventId}/consent/${ana}`)).json()
     expect([view.details.medical, view.may.sign]).toEqual(['Peanut allergy, carries an EpiPen', false])
     const raw = await t.db.selectFrom('consent_form').select('details').executeTakeFirstOrThrow()
     expect(raw.details.toString('latin1')).not.toContain('Peanut')

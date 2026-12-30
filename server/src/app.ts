@@ -1,23 +1,34 @@
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import Fastify, { type FastifyRequest } from 'fastify'
 import fastifyStatic from '@fastify/static'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import type { Kysely } from 'kysely'
-import { approves, GROUP_SECTION, Health, Me, Personas, Problem, staff } from 'shared'
+import { Type } from 'typebox'
+import { approves, effective, GROUP_SECTION, Health, Me, Personas, Problem, staff } from 'shared'
 import type { Config } from './config.js'
 import { reachable, type Database } from './db.js'
 import type { Verifier } from './access.js'
 import type { Sealer } from './crypto.js'
 import { rosterRoutes } from './routes/roster.js'
+import { waitlistRoutes } from './routes/waitlist.js'
+import { adminRoutes } from './routes/admin.js'
+import { planningRoutes } from './routes/planning.js'
+import { booksRoutes } from './routes/books.js'
 import { badgeRoutes } from './routes/badges.js'
 import { progressRoutes } from './routes/progress.js'
 import { signoffRoutes } from './routes/signoff.js'
 import { eventRoutes } from './routes/events.js'
+import { shiftRoutes } from './routes/shifts.js'
 import { campRoutes } from './routes/camp.js'
 import { proposalRoutes } from './routes/proposals.js'
 import { feeRoutes } from './routes/fees.js'
 import { formRoutes } from './routes/forms.js'
 import { consentRoutes } from './routes/consent.js'
 import { messageRoutes } from './routes/messages.js'
+import { pushRoutes } from './routes/push.js'
+import { pushDue, type PushSend } from './push.js'
 import { inboxRoutes } from './routes/inbox.js'
 import { testCentreRoutes } from './routes/testcentre.js'
 import { homeRoutes } from './routes/home.js'
@@ -30,10 +41,16 @@ import { memberExtraRoutes } from './routes/memberextras.js'
 import { qualificationRoutes } from './routes/qualifications.js'
 import { groupRoutes } from './routes/group.js'
 import { itRoutes } from './routes/it.js'
+import { importRoutes, type Importer } from './routes/stimport.js'
+import { folderCopier, scoutsTrackerCopier } from './import/copy.js'
+import { myScoutsRoutes, type MsImporter } from './routes/msimport.js'
+import { folderMsCopier, myScoutsCopier } from './import/myscouts-copy.js'
 import { drain, type Fetch } from './sender.js'
 import { recordRoutes } from './routes/record.js'
 import { recordsRoutes } from './routes/records.js'
-import { audit, familySections, has, ownMemberIds, placeIn, seesLeaderEvents } from './rules.js'
+import { tryItRoutes } from './routes/tryit.js'
+import { payRoutes } from './routes/pay.js'
+import { arranges, audit, scouterTicks, familySections, has, ownMemberIds, placeIn, selfRecord, seesLeaderEvents } from './rules.js'
 import { mayViewAs, personas, resolvePersona } from './viewas.js'
 
 declare module 'fastify' {
@@ -55,6 +72,11 @@ export interface Deps {
   sealer: Sealer
   /** How the providers are reached; tests put their own here. */
   fetch?: Fetch
+  /** The import from ScoutsTracker; tests put their own here. */
+  importer?: Importer
+  msImporter?: MsImporter
+  /** Stands in for the push services, in tests. */
+  pushSend?: PushSend
 }
 
 /** The signed-in address: from Cloudflare Access, or the development stand-in. */
@@ -72,7 +94,7 @@ export async function lookUp(db: Kysely<Database>, email: string): Promise<Me | 
     .orderBy((eb) => eb.case().when('email', '=', email).then(0).else(1).end()).executeTakeFirst()
   if (!person) return null
   const permissions = (await db.selectFrom('permission').select('permission').where('person_id', '=', person.id).execute()).map((p) => p.permission)
-  return { ...person, permissions }
+  return { ...person, permissions: effective(person.role, permissions, await scouterTicks(db)) }
 }
 
 export async function buildApp(deps: Deps) {
@@ -135,6 +157,7 @@ export async function buildApp(deps: Deps) {
       if (persona) {
         // Look-only, except trying out messages while they go nowhere but the test centre.
         const tryingMessages = deps.config.messaging === 'test' && /^\/api\/(threads(\/\d+\/(replies|close))?|messages(\/preview)?)$/.test(req.url.split('?')[0]!)
+        // The testers' checklist is the tester's own, whoever they are looking as.
         if (deps.config.viewAsReadOnly && req.method !== 'GET' && !tryingMessages) return reply.code(403).send({ error: 'You are viewing as someone else here: looking only. Switch back to yourself to change things.' })
         // Who may sign in, what each may do, and the IT settings are never changed as a stand-in, whatever the stand-in holds.
         if (req.method !== 'GET' && /^\/api\/(people|it)(\/|$)|^\/api\/members\/:id\/access(\/|$)/.test(routed(req))) return reply.code(403).send({ error: 'Switch back to yourself to change who has access or the IT settings.' })
@@ -145,16 +168,17 @@ export async function buildApp(deps: Deps) {
         req.me = persona
       }
     }
-    req.me = await placeIn(deps.db, req.me, req.headers['x-section'])
+    req.me = await placeIn(deps.db, req.me, req.headers['x-section'], req.me.id !== req.realMe.id && (key === 'leader' || key === 'leader-basic'))
   })
 
   // A leaders-only event does not exist for families, whatever is asked about it.
   app.addHook('onRequest', async (req, reply) => {
     const r = record(req)
-    if (r?.kind !== 'events' || !req.me || seesLeaderEvents(req.me)) return
+    if (r?.kind !== 'events' || !req.me || (seesLeaderEvents(req.me) && req.me.role !== 'youth')) return
     if (!Number.isInteger(r.id)) return reply.code(400).send({ error: 'not a record number' })
-    const e = await deps.db.selectFrom('event').select('leaders_only').where('id', '=', r.id).executeTakeFirst()
-    if (e?.leaders_only) return reply.code(404).send({ error: 'no such event' })
+    const e = await deps.db.selectFrom('event').select(['leaders_only', 'adults_only']).where('id', '=', r.id).executeTakeFirst()
+    // An event for adults is not shown to a youth; one for leaders only, to no family.
+    if ((e?.leaders_only && !seesLeaderEvents(req.me)) || (e?.adults_only && req.me.role === 'youth')) return reply.code(404).send({ error: 'no such event' })
   })
 
   // Another section's member, event, small group, suggestion or list does not exist for someone who is not in it,
@@ -206,23 +230,41 @@ export async function buildApp(deps: Deps) {
   app.get('/api/health', { schema: { response: { 200: Health } } }, async () => ({ ok: true, database: await reachable(deps.db) }))
 
   await app.register(rosterRoutes(deps.db, deps.sealer))
+  await app.register(waitlistRoutes(deps.db, deps.sealer))
+  await app.register(adminRoutes(deps.db, deps.sealer))
+  await app.register(planningRoutes(deps.db))
+  await app.register(booksRoutes(deps.db, { ocrUrl: deps.config.ocrUrl, fetch: deps.fetch }))
   await app.register(badgeRoutes(deps.db))
   await app.register(progressRoutes(deps.db))
   await app.register(signoffRoutes(deps.db))
   await app.register(eventRoutes(deps.db, deps.config.publicUrl))
+  await app.register(shiftRoutes(deps.db))
   await app.register(campRoutes(deps.db))
   await app.register(proposalRoutes(deps.db))
   await app.register(feeRoutes(deps.db))
+  await app.register(payRoutes(deps.db, deps.sealer, deps.fetch))
   await app.register(consentRoutes(deps.db, deps.sealer))
   // Really sent only once IT has set up and switched on a provider (Twilio, SendGrid); until then deliveries are held.
   // After anything is queued the sender is started; the last run is kept so a test can wait for it.
-  const kick = () => { app.sending = drain(deps.db, deps.sealer, deps.fetch).catch((e) => { app.log.error(e); return 0 }) }
+  const kick = () => {
+    app.sending = drain(deps.db, deps.sealer, deps.fetch).catch((e) => { app.log.error(e); return 0 })
+      .then(async (n) => { await pushDue(deps.db, deps.sealer, deps.config.publicUrl, deps.pushSend).catch((e) => app.log.error(e)); return n })
+  }
   app.decorate('sending', Promise.resolve(0))
   await app.register(formRoutes(deps.db, deps.config.messaging, deps.config.publicUrl, kick))
   await app.register(messageRoutes(deps.db, deps.sealer, deps.config.messaging, deps.config.publicUrl, kick))
+  await app.register(pushRoutes(deps.db, deps.sealer, deps.config.messaging, kick))
   await app.register(inboxRoutes(deps.db, deps.config.messaging, kick))
   await app.register(groupRoutes(deps.db, deps.config.messaging, deps.config.publicUrl, kick))
   await app.register(itRoutes(deps.db, deps.sealer, deps.config.messaging, deps.fetch, kick))
+  await app.register(importRoutes(deps.db, deps.sealer, deps.importer ?? {
+    enabled: deps.config.stImport, dir: deps.config.stImportDir,
+    copier: async (root) => (deps.config.stImportCopyFrom ? folderCopier(deps.config.stImportCopyFrom) : scoutsTrackerCopier(root)),
+  }))
+  await app.register(myScoutsRoutes(deps.db, deps.msImporter ?? {
+    enabled: deps.config.myScoutsImport, dir: deps.config.myScoutsImportDir, daily: !deps.config.myScoutsCopyFrom,
+    copier: async (root) => (deps.config.myScoutsCopyFrom ? folderMsCopier(deps.config.myScoutsCopyFrom) : myScoutsCopier(root)),
+  }, deps.sealer))
   if (deps.config.messaging === 'test') await app.register(testCentreRoutes(deps.db, deps.sealer))
   await app.register(homeRoutes(deps.db))
   await app.register(peopleRoutes(deps.db))
@@ -234,15 +276,30 @@ export async function buildApp(deps: Deps) {
   await app.register(qualificationRoutes(deps.db))
   await app.register(recordRoutes(deps.db))
   await app.register(recordsRoutes(deps.db))
+  await app.register(tryItRoutes(deps.db, deps.config.demo))
 
-  app.get('/api/me', { schema: { response: { 200: Me, 401: Problem, 403: Problem } } }, async (req) => req.me!)
+  // An adult's own record, made the first time they answer or sign up for themselves.
+  app.post('/api/me/record', { schema: { body: Type.Object({ name: Type.Optional(Type.String({ maxLength: 80 })) }), response: { 200: Type.Object({ memberId: Type.Integer() }), 403: Problem } } }, async (req, reply) => {
+    const memberId = await selfRecord(deps.db, req.me!, req.body.name)
+    return memberId ? { memberId } : reply.code(403).send({ error: 'not allowed' })
+  })
+
+  app.get('/api/me', { schema: { response: { 200: Me, 401: Problem, 403: Problem } } }, async (req) => ({ ...req.me!, arrangesPatrols: !!(await arranges(deps.db, req.me!)) }))
 
   // Not offered (404) unless seeing the pages as a stand-in is on and the real person may.
   app.get('/api/view-as', { schema: { response: { 200: Personas, 404: Problem } } }, async (req, reply) => {
     if (!mayViewAs(req.realMe, deps.config.viewAs)) return reply.code(404).send({ error: 'not found' })
     const current = req.me!.id === req.realMe!.id ? null : String(req.headers['x-view-as'])
-    return { current, realName: req.realMe!.name, personas: await personas(deps.db, req.realMe!.id) }
+    // Whoever may use the switcher may list any section's people, whatever section they work in themselves.
+    const placed = await placeIn(deps.db, req.realMe!, req.headers['x-section'], true)
+    return { current, realName: req.realMe!.name, personas: await personas(deps.db, req.realMe!.id, placed.section ?? undefined), section: placed.section ?? null, sections: (placed.sections ?? []).map((s) => ({ id: s.id, name: s.name })) }
   })
+
+  // Which build of the pages this server hands out (a mark made from the files its page names): an open app works out
+  // the same mark from the files it loaded, asks now and then, and loads the new page when the two differ.
+  let build = ''
+  if (deps.config.webDir) build = await readFile(join(deps.config.webDir, 'index.html')).then((b) => createHash('sha256').update([...new Set(b.toString('utf8').match(/\/assets\/[^"'\s>]+/g) ?? [])].sort().join(',')).digest('hex').slice(0, 12), () => '')
+  app.get('/api/version', { schema: { response: { 200: Type.Object({ build: Type.String() }) } } }, async () => ({ build }))
 
   if (deps.config.webDir) {
     // The page itself is always asked for again, so an update is seen at once; its files have names that change.

@@ -39,6 +39,21 @@ describe('an invitation', () => {
     expect(r.body.startsWith('BEGIN:VCALENDAR\r\n')).toBe(true)
   })
 })
+describe('the whole calendar as a file', () => {
+  it('holds what the person sees, each event once, and leaves leaders-only events out for a family', async () => {
+    await t.db.insertInto('event').values({ title: 'Scouter night', leaders_only: true, starts_at: new Date(Date.now() + 5 * 86400000) }).execute()
+    await t.db.insertInto('event').values({ title: 'Long ago', starts_at: new Date(Date.now() - 90 * 86400000) }).execute()
+    const soon = (await t.db.insertInto('event').values({ title: 'Soon', starts_at: new Date(Date.now() + 2 * 86400000) }).returning('id').executeTakeFirstOrThrow()).id
+    const mine = await t.as('mum@example.com', 'GET', '/api/calendar.ics')
+    expect(mine.headers['content-type']).toContain('text/calendar')
+    expect(mine.body.match(/BEGIN:VCALENDAR/g)).toHaveLength(1)
+    expect(mine.body).toContain(`UID:event-${soon}@tracker.example.com`)
+    expect(mine.body).toContain('SUMMARY:Soon')
+    expect(mine.body).not.toContain('Scouter night')
+    expect(mine.body).not.toContain('Long ago')
+    expect((await t.as('admin@example.com', 'GET', '/api/calendar.ics')).body).toContain('SUMMARY:Scouter night')
+  })
+})
 describe('the calendar file', () => {
   const e = { id: 1, title: 'T', starts_at: new Date('2027-03-10T05:00:00Z'), ends_at: null, all_day: true, location: '', description: 'x'.repeat(200), status: 'scheduled', updated_at: new Date(0) }
   it('writes an all-day event as dates, and folds long lines', () => {

@@ -1,5 +1,9 @@
+<script setup lang="ts">
+import { UiButton, UiPageHeading } from '../ui'
+</script>
+
 <template>
-  <h1>Page not found</h1>
+  <UiPageHeading title="Page not found" />
   <p>There is nothing at this address.</p>
-  <p><RouterLink to="/" class="button">Go to Home</RouterLink></p>
+  <p><UiButton to="/">Go to Home</UiButton></p>
 </template>

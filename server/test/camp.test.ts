@@ -11,7 +11,7 @@ const block = (over: Record<string, unknown> = {}) => ({ day: 0, starts: '19:00'
 beforeAll(async () => {
   t = await setup('camp')
   await t.person('lead@example.com', 'leader', ['basic', 'schedule'])
-  await t.person('helper@example.com', 'leader', ['basic'])
+  await t.person('helper@example.com', 'committee', ['basic']) // every leader runs the calendar; a committee member given the roster alone does not
   await t.person('kim@example.com', 'youth')
   await t.person('sam@example.com', 'youth')
   await t.person('mum@example.com', 'parent')

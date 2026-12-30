@@ -10,6 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc -p . --noEmit",
     "import:st": "tsx --env-file-if-exists=../.env src/import/scoutstracker.ts",
+    "import:scoutstracker": "tsx --env-file-if-exists=../.env src/import/all.ts",
+    "copy:scoutstracker": "tsx src/import/copy-cli.ts",
     "seed": "tsx --env-file-if-exists=../.env src/dev/seed.ts"
   },
   "dependencies": {
@@ -21,13 +23,16 @@
     "kysely": "^0.29.10",
     "pdfkit": "^0.17.2",
     "pg": "^8.23.1",
+    "playwright": "1.65.0",
     "shared": "workspace:*",
-    "typebox": "^1.4.12"
+    "typebox": "^1.4.12",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
     "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.23.1",
+    "@types/web-push": "^3.6.4",
     "tsx": "^4.23.16",
     "typescript": "~5.9.3",
     "vitest": "^5.1.2"

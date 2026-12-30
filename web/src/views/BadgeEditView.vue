@@ -4,7 +4,9 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { BADGE_PICTURE_MAX_BYTES } from 'shared'
 import { api, problemText } from '../api'
+import { shrinkBadge } from '../lib/shrink'
 import { useSession } from '../stores/session'
+import { UiButton, UiCheck, UiInput, UiNotice, UiPageHeading, UiTextarea } from '../ui'
 
 const session = useSession()
 
@@ -34,8 +36,10 @@ function move(i: number, by: number) {
   list.splice(i + by, 0, r!)
   f.value.requirements = list
 }
-function pick(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0] ?? null
+// A big picture is made smaller first; only one still too big after that is turned away.
+async function pick(e: Event) {
+  const chosen = (e.target as HTMLInputElement).files?.[0] ?? null
+  const file = chosen && (await shrinkBadge(chosen))
   problem.value = file && file.size > BADGE_PICTURE_MAX_BYTES ? `That picture is too big: keep it under ${Math.round(BADGE_PICTURE_MAX_BYTES / 1000)} KB.` : ''
   picture.value = problem.value ? null : file
 }
@@ -56,31 +60,31 @@ async function save() {
 </script>
 
 <template>
-  <p><RouterLink :to="id ? `/badges/${id}` : '/badges'">← {{ id ? 'Badge' : 'Badges' }}</RouterLink></p>
+  <RouterLink :to="id ? `/badges/${id}` : '/badges'" class="ui-back">← {{ id ? 'Badge' : 'Badges' }}</RouterLink>
   <form class="form" @submit.prevent="save">
-    <h1>{{ id ? `Change ${session.words.unit} badge` : `Add a ${session.words.unit} badge` }}</h1>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-    <label>Name<input v-model="f.name" required maxlength="80" /></label>
-    <label>What it is for<textarea v-model="f.purpose" rows="3" maxlength="4000" /></label>
+    <UiPageHeading :title="id ? `Change ${session.words.unit} badge` : `Add a ${session.words.unit} badge`" />
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
+    <UiInput v-model="f.name" required maxlength="80" label="Name" />
+    <UiTextarea v-model="f.purpose" :rows="3" maxlength="4000" label="What it is for" :required="false" />
     <fieldset>
       <legend>Requirements</legend>
       <div v-for="(r, i) in f.requirements" :key="r.id ?? `new-${i}`" class="req-edit">
         <span class="code">{{ i + 1 }}</span>
-        <textarea v-model="r.text" rows="2" maxlength="1000" :aria-label="`Requirement ${i + 1}`" />
+        <textarea class="ui-input" v-model="r.text" rows="2" maxlength="1000" :aria-label="`Requirement ${i + 1}`" />
         <span class="req-tools">
-          <button type="button" class="link" :disabled="i === 0" :aria-label="`Move requirement ${i + 1} up`" @click="move(i, -1)">↑</button>
-          <button type="button" class="link" :disabled="i === f.requirements.length - 1" :aria-label="`Move requirement ${i + 1} down`" @click="move(i, 1)">↓</button>
-          <button type="button" class="link" :disabled="f.requirements.length === 1" @click="f.requirements.splice(i, 1)">Remove</button>
+          <UiButton variant="link" :disabled="i === 0" :aria-label="`Move requirement ${i + 1} up`" @click="move(i, -1)">↑</UiButton>
+          <UiButton variant="link" :disabled="i === f.requirements.length - 1" :aria-label="`Move requirement ${i + 1} down`" @click="move(i, 1)">↓</UiButton>
+          <UiButton variant="link" :disabled="f.requirements.length === 1" @click="f.requirements.splice(i, 1)">Remove</UiButton>
         </span>
       </div>
-      <button type="button" class="soft" :disabled="f.requirements.length >= 40" @click="f.requirements.push({ text: '' })">Add a requirement</button>
+      <UiButton variant="soft" :disabled="f.requirements.length >= 40" @click="f.requirements.push({ text: '' })">Add a requirement</UiButton>
     </fieldset>
     <label>Picture <span class="quiet small">{{ hasImage ? 'It has one. Choose a file to replace it.' : 'PNG, JPEG or WebP, square looks best.' }}</span>
       <input type="file" accept="image/png,image/jpeg,image/webp" @change="pick" />
     </label>
-    <label v-if="id" class="check"><input v-model="f.retired" type="checkbox" /> No longer used: hide it from the badge list</label>
+    <UiCheck v-if="id" v-model="f.retired">No longer used: hide it from the badge list</UiCheck>
     <div class="row">
-      <button type="submit" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
+      <UiButton type="submit" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</UiButton>
     </div>
   </form>
 </template>

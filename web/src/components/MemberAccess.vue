@@ -4,6 +4,7 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import { NEEDS_BASIC, withBasic, PERMISSIONS, PERMISSION_LABELS, type MemberAccess } from 'shared'
 import { api, problemText } from '../api'
 import { useSession } from '../stores/session'
+import { UiButton, UiCheck, UiInput, UiNotice, ask } from '../ui'
 
 const props = defineProps<{ memberId: number; firstName: string; youth: boolean }>()
 const session = useSession()
@@ -49,25 +50,25 @@ const addFamily = () => run('family', async () => {
   return a
 })
 const setFamily = (email: string, active: boolean) => run('family', () => api.saveFamilyAccess(props.memberId, { email, name: '', active }))
-const removeFamily = (email: string) => confirm(`Remove ${email} from ${props.firstName}? They will no longer see ${props.firstName} or get messages about them.`) && run('family', () => api.removeFamilyAccess(props.memberId, email))
+const removeFamily = async (email: string) => (await ask({ title: `Remove ${email} from ${props.firstName}?`, body: `They will no longer see ${props.firstName} or get messages about them.`, yes: 'Remove', danger: true })) && run('family', () => api.removeFamilyAccess(props.memberId, email))
 </script>
 
 <template>
   <section v-if="access" class="access" aria-label="Sign-in">
     <h2>Sign-in</h2>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
     <form class="form" @submit.prevent="saveOwn">
       <p v-if="!access.own" class="quiet">{{ firstName }} cannot sign in yet. Enter their Google address to let them.</p>
       <div class="row">
-        <label class="grow">{{ firstName }}'s Google address<input v-model="own.email" type="email" required maxlength="200" autocomplete="off" /></label>
-        <label class="check"><input v-model="own.active" type="checkbox" />Can sign in</label>
+        <UiInput v-model="own.email" type="email" required maxlength="200" autocomplete="off" :label="`${firstName}'s Google address`" />
+        <UiCheck v-model="own.active">Can sign in</UiCheck>
       </div>
       <fieldset v-if="access.role === 'leader'">
         <legend>May</legend>
-        <label v-for="p in PERMISSIONS" :key="p" class="check"><input v-model="own.permissions" type="checkbox" :value="p" :disabled="p === 'basic' && own.permissions.some((x) => NEEDS_BASIC.includes(x))" />{{ PERMISSION_LABELS[p] }}</label>
+        <label v-for="p in PERMISSIONS" :key="p" class="ui-check"><input v-model="own.permissions" type="checkbox" :value="p" :disabled="p === 'basic' && own.permissions.some((x) => NEEDS_BASIC.includes(x))" /><span>{{ PERMISSION_LABELS[p] }}</span></label>
       </fieldset>
       <div class="row">
-        <button type="submit" :disabled="busy">{{ access.own ? 'Save sign-in' : 'Let them sign in' }}</button>
+        <UiButton type="submit" :disabled="busy">{{ access.own ? 'Save sign-in' : 'Let them sign in' }}</UiButton>
         <span v-if="saved === 'own'" class="quiet" role="status">Saved.</span>
       </div>
     </form>
@@ -78,18 +79,18 @@ const removeFamily = (email: string) => confirm(`Remove ${email} from ${props.fi
       <ul v-if="access.family.length" class="family-list">
         <li v-for="f in access.family" :key="f.email">
           <span class="grow"><strong>{{ f.name || f.email }}</strong><span v-if="f.name" class="quiet small under">{{ f.email }}</span><span v-if="f.others.length" class="quiet small under">Also for {{ f.others.join(', ') }}</span></span>
-          <label class="check"><input type="checkbox" :checked="f.active" :disabled="busy" @change="setFamily(f.email, ($event.target as HTMLInputElement).checked)" />Can sign in</label>
-          <button type="button" class="link" :disabled="busy" @click="removeFamily(f.email)">Remove</button>
+          <label class="ui-check"><input type="checkbox" :checked="f.active" :disabled="busy" @change="setFamily(f.email, ($event.target as HTMLInputElement).checked)" /><span>Can sign in</span></label>
+          <UiButton variant="link" :disabled="busy" @click="removeFamily(f.email)">Remove</UiButton>
         </li>
       </ul>
       <p v-else class="quiet">None yet.</p>
       <form class="form row" @submit.prevent="addFamily">
-        <label class="grow">Add a parent's Google address<input v-model="add.email" type="email" required maxlength="200" autocomplete="off" /></label>
-        <label class="grow">Their name<input v-model="add.name" maxlength="120" /></label>
-        <button type="submit" :disabled="busy">Add</button>
+        <UiInput v-model="add.email" type="email" required maxlength="200" autocomplete="off" label="Add a parent's Google address" />
+        <UiInput v-model="add.name" maxlength="120" label="Their name" :required="false" />
+        <UiButton type="submit" :disabled="busy">Add</UiButton>
       </form>
     </template>
     <p class="quiet small">A new address also has to be added to the Cloudflare allow list before Google sign-in works.</p>
   </section>
-  <p v-else-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-else-if="problem" tone="problem">{{ problem }}</UiNotice>
 </template>

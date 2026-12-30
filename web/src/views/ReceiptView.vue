@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { METHOD_LABELS, type MemberDetail, type MemberFees, type TroopDetails } from 'shared'
 import { api, problemText } from '../api'
 import { day, dollars, today } from '../lib/dates'
+import { UiButton, UiNotice, UiPageHeading } from '../ui'
 
 const props = defineProps<{ id: number; from: string; to: string }>()
 const fees = ref<MemberFees | null>(null)
@@ -25,12 +26,11 @@ const print = () => window.print()
 
 <template>
   <p class="no-print"><RouterLink :to="`/members/${id}`">← {{ member?.firstName ?? 'Member' }}</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <template v-if="fees && member">
-    <div class="heading">
-      <h1>Receipt</h1>
-      <button type="button" class="no-print" @click="print">Print</button>
-    </div>
+    <UiPageHeading title="Receipt">
+      <UiButton class="no-print" @click="print">Print</UiButton>
+    </UiPageHeading>
     <dl class="facts">
       <template v-if="troop?.group"><dt>From</dt><dd>{{ [troop.group, troop.section].filter(Boolean).join(', ') }}</dd></template>
       <dt>For</dt><dd>{{ member.firstName }} {{ member.lastName }}</dd>

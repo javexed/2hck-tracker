@@ -1,5 +1,5 @@
 // Calls to the server. Its answers have the shapes in the shared package.
-import type { Fundraiser, FundraiserInput, MemberRecord, Records, EquipmentInput, Proposal, ProposalDecision, ProposalInput, CampBlockInput, CampListsInput, CampPlan, EventPlanInput, Hospitals, Directions, RiskList, EventRisk, Documents, DocumentsInput, GroupOverview, Incidents, IncidentInput, MemberNote, RollOverInput, MemberList, MemberListInput, MessageTemplate, MessageTemplateInput, AwardReport, MoneyReport, TallyReport, HeldInput, Qualifications, QualificationTypeInput, EventFileInput, EventFiles, FileAudience, HandOutInput, Inventory, StockInput, AttendanceReport, EmergencyList, WireItem, FamilyDetailsInput, PersonInput, PersonRow, Home, ReplyInput, ThreadDetail, ThreadInput, ThreadSummary, TroopDetails, Audience, ContactChoice, ContactChoiceInput, MessageDetail, MessageInput, MessagePreview, MessageSummary, MessagingState, Personas, ConsentInput, ConsentList, ConsentView, ActivityFormInput, ActivityFormView, DecisionInput, FormSummary, AnswerInput, AwardInput, Balance, EventFees, MemberFees, PaymentInput, EventDetail, EventInput, EventSignoffInput, EventSignoffs, EventSummary, BadgeDetail, BadgeSummary, MarkInput, MemberBadge, MemberProgress, TallyInput, Health, Me, MemberDetail, MemberInput, MemberSummary, Patrol, SendingSetup, TwilioInput, SendGridInput, SendingResult, SendingTry, MemberAccess, OwnAccessInput, FamilyAccessInput } from 'shared'
+import type { EtransferWaiting, PayWays, PaymentAccount, PaymentAccountInput, SquareCheck, Demo, TryIt, Seacan, SeacanOutInput, PatrolBoard, ScouterLevel, ReceiptGuess, ReceiptReading, BankImportInput, BankPreview, Books, BudgetInput, LedgerInput, CampfireInput, ChangeLog, IdeaInput, Planning, TaskInput, ImportsSummary, ServicePins, PushState, PushSubscribeInput, UniformSizes, Waitlist, WaitlistInput, WallChart, Shifts, ShiftsInput, RollEvent, RollNow, Readiness, MyScoutsStart, MyScoutsState, ImportRetry, ImportStart, ImportState, Fundraiser, FundraiserInput, MemberRecord, Records, EquipmentInput, Proposal, ProposalDecision, ProposalInput, CampBlockInput, CampListsInput, CampPlan, EventPlanInput, Hospitals, Directions, RiskList, EventRisk, Documents, DocumentsInput, GroupOverview, Incidents, IncidentInput, MemberNote, RollOverInput, MemberList, MemberListInput, MessageTemplate, MessageTemplateInput, AwardReport, MoneyReport, TallyReport, HeldInput, Qualifications, QualificationTypeInput, EventFileInput, EventFiles, FileAudience, HandOutInput, Inventory, StockInput, AttendanceReport, EmergencyList, WireItem, FamilyDetailsInput, PersonInput, PersonRow, Home, ReplyInput, ThreadDetail, ThreadInput, ThreadSummary, TroopDetails, Audience, ContactChoice, ContactChoiceInput, MessageDetail, MessageInput, MessagePreview, MessageSummary, MessagingState, Personas, ConsentInput, ConsentList, ConsentView, ActivityFormInput, ActivityFormView, DecisionInput, FormSummary, AnswerInput, AwardInput, Balance, EventFees, MemberFees, PaymentInput, EventDetail, EventInput, EventSignoffInput, EventSignoffs, EventSummary, BadgeDetail, BadgeSummary, MarkInput, MemberBadge, MemberProgress, TallyInput, Health, Me, MemberDetail, MemberInput, MemberSummary, Patrol, SendingSetup, TwilioInput, SendGridInput, SendingResult, SendingTry, MemberAccess, OwnAccessInput, FamilyAccessInput } from 'shared'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -11,6 +11,9 @@ export class ApiError extends Error {
 export const VIEW_AS = 'tracker.viewAs'
 /** The section being looked at, for those who may look at more than one; the server ignores one that is not allowed. */
 export const SECTION = 'tracker.section'
+/** Asks an adult for their name when their own record is first made: '' when none is needed, null when they give up. Set by the app. */
+let selfNamer: (() => Promise<string | null>) | null = null
+export const setSelfNamer = (f: () => Promise<string | null>) => { selfNamer = f }
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api/${path}`, {
@@ -57,7 +60,87 @@ export const api = {
   saveOwnAccess: (id: number, input: OwnAccessInput) => call<MemberAccess>('PUT', `members/${id}/access/own`, input),
   saveFamilyAccess: (id: number, input: FamilyAccessInput) => call<MemberAccess>('PUT', `members/${id}/access/family`, input),
   removeFamilyAccess: (id: number, email: string) => call<MemberAccess>('DELETE', `members/${id}/access/family?email=${encodeURIComponent(email)}`),
+  importsSummary: () => call<ImportsSummary>('GET', 'it/imports'),
   sendingSetup: () => call<SendingSetup>('GET', 'it/sending'),
+  importState: () => call<ImportState>('GET', 'it/import/scoutstracker'),
+  importStart: (input: ImportStart) => call<ImportState>('POST', 'it/import/scoutstracker', input),
+  importRetry: (input: ImportRetry) => call<ImportState>('POST', 'it/import/scoutstracker/retry', input),
+  importLoad: () => call<ImportState>('POST', 'it/import/scoutstracker/load'),
+  importDiscard: () => call<ImportState>('DELETE', 'it/import/scoutstracker'),
+  rollNow: () => call<RollNow>('GET', 'roll/now'),
+  here: (eventId: number, memberId: number, here: boolean, left?: boolean, at?: string) => call<null>('PUT', `events/${eventId}/attendance/${memberId}`, { here, ...(left === undefined ? {} : { left }), ...(at ? { at } : {}) }),
+  /** The calendar as a file, fetched here (not by a link) so it is for the section in view. */
+  calendarFile: async (all: boolean) => { const res = await fetch(`/api/calendar.ics${all ? '?all=true' : ''}`, { headers: viewAsHeader() }); if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`); return res.blob() },
+  books: (year?: string) => call<Books>('GET', `books${year ? `?year=${year}` : ''}`),
+  addEntry: (input: LedgerInput) => call<{ id: number; books: Books }>('POST', 'books/entries', input),
+  saveEntry: (id: number, input: LedgerInput) => call<Books>('PUT', `books/entries/${id}`, input),
+  removeEntry: (id: number) => call<Books>('DELETE', `books/entries/${id}`),
+  putReceipt: async (id: number, file: File): Promise<Books> => {
+    const res = await fetch(`/api/books/entries/${id}/receipt?${new URLSearchParams({ name: file.name })}`, { method: 'PUT', headers: { accept: 'application/json', 'content-type': 'application/octet-stream', ...viewAsHeader() }, body: file })
+    const answer = await res.json().catch(() => null)
+    if (!res.ok) throw new ApiError(res.status, answer?.error ?? (res.status === 413 ? 'That file is too large.' : `HTTP ${res.status}`))
+    return answer as Books
+  },
+  readReceipt: async (file: File): Promise<ReceiptGuess | null> => {
+    const res = await fetch('/api/books/receipt/read', { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/octet-stream', ...viewAsHeader() }, body: file }).catch(() => null)
+    return res?.ok ? ((await res.json().catch(() => null)) as ReceiptGuess | null) : null
+  },
+  scouterLevel: () => call<ScouterLevel>('GET', 'it/scouter'),
+  setScouterLevel: (permissions: string[]) => call<ScouterLevel>('PUT', 'it/scouter', { permissions }),
+  receiptReading: () => call<ReceiptReading>('GET', 'it/receipts'),
+  setReceiptReading: (on: boolean) => call<ReceiptReading>('PUT', 'it/receipts', { on }),
+  saveBudget: (input: BudgetInput) => call<Books>('PUT', 'books/budget', input),
+  bankPreview: (csv: string) => call<BankPreview>('POST', 'books/bank/preview', { csv }),
+  bankImport: (input: BankImportInput) => call<{ added: number; matched: number; books: Books }>('POST', 'books/bank/import', input),
+  planning: () => call<Planning>('GET', 'planning'),
+  saveTask: (id: number | null, input: TaskInput) => call<Planning>(id ? 'PUT' : 'POST', id ? `tasks/${id}` : 'tasks', input),
+  removeTask: (id: number) => call<Planning>('DELETE', `tasks/${id}`),
+  saveIdea: (id: number | null, input: IdeaInput) => call<Planning>(id ? 'PUT' : 'POST', id ? `ideas/${id}` : 'ideas', input),
+  removeIdea: (id: number) => call<Planning>('DELETE', `ideas/${id}`),
+  saveCampfire: (id: number | null, input: CampfireInput) => call<Planning>(id ? 'PUT' : 'POST', id ? `campfires/${id}` : 'campfires', input),
+  removeCampfire: (id: number) => call<Planning>('DELETE', `campfires/${id}`),
+  changeLog: (opts: { before?: number; q?: string; views?: boolean }) => call<ChangeLog>('GET', `changelog?${new URLSearchParams(Object.entries(opts).filter(([, v]) => v !== undefined && v !== '' && v !== false).map(([k, v]) => [k, String(v)])).toString()}`),
+  servicePins: () => call<ServicePins>('GET', 'reports/pins'),
+  giveServicePin: (memberId: number, years: number) => call<ServicePins>('POST', 'reports/pins', { memberId, years }),
+  /** A file from the server, fetched here so that it is asked for as the signed-in person. */
+  file: async (path: string): Promise<Blob> => {
+    const res = await fetch(`/api/${path}`, { headers: viewAsHeader() })
+    if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`)
+    return res.blob()
+  },
+  push: () => call<PushState>('GET', 'push'),
+  pushSubscribe: (input: PushSubscribeInput) => call<PushState>('POST', 'push', input),
+  pushRemove: (endpoint: string) => call<PushState>('POST', 'push/remove', { endpoint }),
+  pushTest: () => call<PushState>('POST', 'push/test'),
+  uniformSizes: () => call<UniformSizes>('GET', 'reports/uniforms'),
+  waitlist: () => call<Waitlist>('GET', 'waitlist'),
+  addWaiting: (input: WaitlistInput) => call<Waitlist>('POST', 'waitlist', input),
+  saveWaiting: (id: number, input: WaitlistInput) => call<Waitlist>('PUT', `waitlist/${id}`, input),
+  removeWaiting: (id: number) => call<Waitlist>('DELETE', `waitlist/${id}`),
+  joinWaiting: (id: number) => call<{ memberId: number }>('POST', `waitlist/${id}/join`),
+  wallChart: () => call<WallChart>('GET', 'reports/wallchart'),
+  awardMany: (input: HandOutInput) => call<Inventory>('POST', 'inventory/award', input),
+  shifts: (eventId: number) => call<Shifts>('GET', `events/${eventId}/shifts`),
+  saveShifts: (eventId: number, input: ShiftsInput) => call<Shifts>('PUT', `events/${eventId}/shifts`, input),
+  /** The signed-in adult's own record: memberId 0 in a list stands for it until it is made. */
+  myRecord: async () => {
+    // A sign-in that only says whose parent they are is asked for a name first.
+    const name = selfNamer ? await selfNamer() : ''
+    if (name === null) throw new ApiError(400, 'Your name is needed to answer for yourself.')
+    return call<{ memberId: number }>('POST', 'me/record', name ? { name } : {})
+  },
+  shiftSignup: async (eventId: number, shiftId: number, memberId: number, on: boolean, note?: string) => call<Shifts>('PUT', `events/${eventId}/shifts/${shiftId}/members/${memberId || (await api.myRecord()).memberId}`, { on, ...(note !== undefined ? { note } : {}) }),
+  door: (eventId: number) => call<RollEvent>('GET', `events/${eventId}/door`),
+  rollDone: (eventId: number) => call<null>('POST', `events/${eventId}/roll/done`),
+  readiness: () => call<Readiness>('GET', 'reports/readiness'),
+  myScoutsState: () => call<MyScoutsState>('GET', 'it/import/myscouts'),
+  myScoutsStart: (input: MyScoutsStart) => call<MyScoutsState>('POST', 'it/import/myscouts', input),
+  myScoutsLoad: () => call<MyScoutsState>('POST', 'it/import/myscouts/load'),
+  myScoutsRunSaved: () => call<MyScoutsState>('POST', 'it/import/myscouts/saved/run'),
+  myScoutsForget: (id: number) => call<MyScoutsState>('DELETE', `it/import/myscouts/saved/${id}`),
+  myScoutsDiscard: () => call<MyScoutsState>('DELETE', 'it/import/myscouts'),
+  myScoutsDecide: (id: number, action: 'inactive' | 'add' | 'leave') => call<MyScoutsState>('POST', `it/import/myscouts/decisions/${id}`, { action }),
+  myScoutsRemoveScan: (id: string) => call<MyScoutsState>('DELETE', `it/import/myscouts/scans/${encodeURIComponent(id)}`),
   saveSending: (input: import('shared').SendingInput) => call<SendingSetup>('PUT', 'it/sending', input),
   releaseSending: () => call<SendingSetup>('POST', 'it/sending/release'),
   checkSending: (provider: 'twilio' | 'sendgrid' | 'amazon') => call<SendingResult>('POST', `it/sending/check/${provider}`),
@@ -92,6 +175,7 @@ export const api = {
   health: () => call<Health>('GET', 'health'),
   me: () => call<Me>('GET', 'me'),
   patrols: () => call<Patrol[]>('GET', 'patrols'),
+  patrolBoard: () => call<PatrolBoard>('GET', 'patrols/board'),
   addPatrol: (name: string) => call<Patrol>('POST', 'patrols', { name }),
   renamePatrol: (id: number, name: string) => call<Patrol>('PUT', `patrols/${id}`, { name }),
   removePatrol: (id: number) => call<null>('DELETE', `patrols/${id}`),
@@ -105,6 +189,8 @@ export const api = {
   saveFamilyDetails: (id: number, input: FamilyDetailsInput) => call<MemberDetail>('PUT', `members/${id}/family-details`, input),
   saveMember: (id: number, input: MemberInput) => call<MemberDetail>('PUT', `members/${id}`, input),
   badges: () => call<BadgeSummary[]>('GET', 'badges'),
+  hiddenBadges: () => call<BadgeSummary[]>('GET', 'badges?hidden=true'),
+  hideBadges: (ids: string[], hidden: boolean) => call<null>('PUT', 'badges/hidden', { ids, hidden }),
   addBadge: (input: import('shared').TroopBadgeInput) => call<{ id: string }>('POST', 'badges', input),
   saveBadge: (id: string, input: import('shared').TroopBadgeInput) => call<{ id: string }>('PUT', `badges/${encodeURIComponent(id)}`, input),
   setBadgePicture: async (id: string, picture: Blob): Promise<void> => {
@@ -161,11 +247,11 @@ export const api = {
   removeLogo: () => call<null>('DELETE', 'it/logo'),
   attendanceReport: (from: string, to: string) => call<AttendanceReport>('GET', `reports/attendance?from=${from}&to=${to}`),
   event: (id: number) => call<EventDetail>('GET', `events/${id}`),
-  addEvent: (input: EventInput) => call<{ id: number }>('POST', 'events', input),
+  addEvent: (input: EventInput) => call<{ id: number; made: number }>('POST', 'events', input),
   saveTroopReview: (id: number, text: string) => call<null>('PUT', `events/${id}/review`, { text }),
   saveScoutReview: (id: number, memberId: number, input: import('shared').ScoutReviewInput) => call<null>('PUT', `events/${id}/reviews/${memberId}`, input),
   seasonReport: (from: string, to: string) => call<import('shared').SeasonReport>('GET', `reports/season?from=${from}&to=${to}`),
-  saveEvent: (id: number, input: EventInput) => call<{ id: number }>('PUT', `events/${id}`, input),
+  saveEvent: (id: number, input: EventInput, following = false) => call<{ id: number }>('PUT', `events/${id}${following ? '?scope=following' : ''}`, input),
   savePlan: (id: number, input: EventPlanInput) => call<{ id: number }>('PUT', `events/${id}/plan`, input),
   proposals: () => call<Proposal[]>('GET', 'proposals'),
   proposal: (id: number) => call<Proposal>('GET', `proposals/${id}`),
@@ -180,8 +266,8 @@ export const api = {
   acceptCampBlock: (id: number, blockId: number) => call<{ id: number }>('POST', `events/${id}/camp/blocks/${blockId}/accept`),
   saveCampLists: (id: number, input: CampListsInput) => call<{ id: number }>('PUT', `events/${id}/camp/lists`, input),
   copyCamp: (id: number, from: number) => call<{ id: number }>('POST', `events/${id}/camp/copy`, { from }),
-  removeEvent: (id: number) => call<null>('DELETE', `events/${id}`),
-  answer: (id: number, memberId: number, input: AnswerInput) => call<null>('PUT', `events/${id}/answers/${memberId}`, input),
+  removeEvent: (id: number, following = false) => call<null>('DELETE', `events/${id}${following ? '?scope=following' : ''}`),
+  answer: async (id: number, memberId: number, input: AnswerInput) => call<null>('PUT', `events/${id}/answers/${memberId || (await api.myRecord()).memberId}`, input),
   roll: (id: number) => call<{ memberId: number; firstName: string; lastName: string; kind: string; answer: string | null; attended: boolean }[]>('GET', `events/${id}/roll`),
   eventSignoffs: (id: number) => call<EventSignoffs>('GET', `events/${id}/signoffs`),
   signOffEvent: (id: number, input: EventSignoffInput) => call<{ signed: number; already: number }>('POST', `events/${id}/signoffs`, input),
@@ -204,6 +290,25 @@ export const api = {
   addEquipment: (input: EquipmentInput) => call<Records>('POST', 'equipment', input),
   saveEquipment: (id: number, input: EquipmentInput) => call<Records>('PUT', `equipment/${id}`, input),
   removeEquipment: (id: number) => call<Records>('DELETE', `equipment/${id}`),
+  shareEquipment: (id: number, on: boolean) => call<Records>('PUT', `equipment/${id}/seacan`, { in: on }),
+  payWays: (memberId: number) => call<PayWays>('GET', `members/${memberId}/pay`),
+  payByCard: (memberId: number, coverFee: boolean) => call<{ url: string }>('POST', `members/${memberId}/pay/card`, { coverFee }),
+  etransferSent: (memberId: number) => call<PayWays>('POST', `members/${memberId}/pay/etransfer`),
+  etransfersWaiting: () => call<EtransferWaiting[]>('GET', 'pay/etransfers'),
+  settleEtransfer: (id: number, received: boolean) => call<{ ok: boolean }>('POST', `pay/etransfers/${id}`, { received }),
+  paymentAccounts: () => call<PaymentAccount[]>('GET', 'it/payments'),
+  savePaymentAccount: (section: number, input: PaymentAccountInput) => call<PaymentAccount[]>('PUT', `it/payments/${section}`, input),
+  checkSquare: (section: number, env: 'production' | 'sandbox', token: string) => call<SquareCheck>('POST', `it/payments/${section}/check`, { env, token }),
+  demo: () => call<Demo>('GET', 'demo'),
+  resetDemo: () => call<Demo>('POST', 'demo/reset'),
+  demoReady: () => call<Demo>('POST', 'demo/ready'),
+  tryIt: () => call<TryIt>('GET', 'try-it'),
+  seacan: () => call<Seacan>('GET', 'seacan'),
+  addSeacan: (input: EquipmentInput) => call<Seacan>('POST', 'seacan', input),
+  saveSeacan: (id: number, input: EquipmentInput) => call<Seacan>('PUT', `seacan/${id}`, input),
+  removeSeacan: (id: number) => call<Seacan>('DELETE', `seacan/${id}`),
+  seacanOut: (id: number, input: SeacanOutInput) => call<Seacan>('POST', `seacan/${id}/out`, input),
+  seacanIn: (loanId: number, note: string) => call<Seacan>('POST', `seacan/loans/${loanId}/in`, { note }),
   addPayment: (input: PaymentInput) => call<{ id: number }>('POST', 'payments', input),
   removePayment: (id: number) => call<null>('DELETE', `payments/${id}`),
   setPrice: (eventId: number, memberId: number, cents: number) => call<null>('PUT', `events/${eventId}/prices/${memberId}`, { cents }),

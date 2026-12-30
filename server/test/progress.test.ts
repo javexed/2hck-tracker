@@ -26,6 +26,8 @@ beforeAll(async () => {
     ],
   })
   await t.person('leader@example.com', 'leader', ['basic'])
+  // Every leader signs off badges; a committee member given the roster alone does not.
+  await t.person('roster@example.com', 'committee', ['basic'])
   await t.person('badges@example.com', 'leader', ['basic', 'badges'])
   await t.person('parent@example.com', 'parent')
   ;[mine, other] = (await t.db.insertInto('member').values([
@@ -79,7 +81,7 @@ describe('recording progress', () => {
     expect(res.json().may).toEqual({ signOff: true, markReady: true })
   })
   it('refuses a sign-off from a leader without "badges", or from a family', async () => {
-    expect((await mark('leader@example.com', mine, 'campingskills2.2', 'done')).statusCode).toBe(403)
+    expect((await mark('roster@example.com', mine, 'campingskills2.2', 'done')).statusCode).toBe(403)
     expect((await mark('parent@example.com', mine, 'campingskills2.2', 'done')).statusCode).toBe(403)
   })
   it('lets a family mark its own youth ready, never over a sign-off, never another family\'s', async () => {
@@ -106,7 +108,7 @@ describe('recording progress', () => {
     const entry = c3.tally.entries.find((e: { notes: string }) => e.notes === 'food drive')
     const del = await t.as('badges@example.com', 'DELETE', `/api/members/${mine}/tallies/chiefscoutsawardcp.C3/${entry.id}`)
     expect(del.json().requirements[0].tally.total).toBe(30)
-    expect((await t.as('leader@example.com', 'POST', `/api/members/${mine}/tallies/chiefscoutsawardcp.C3`, { kind: 'add', amount: 1, on: '2026-06-01', notes: '' })).statusCode).toBe(403)
+    expect((await t.as('roster@example.com', 'POST', `/api/members/${mine}/tallies/chiefscoutsawardcp.C3`, { kind: 'add', amount: 1, on: '2026-06-01', notes: '' })).statusCode).toBe(403)
   })
   it('writes every change to the audit log', async () => {
     const actions = (await t.db.selectFrom('audit').select('action').execute()).map((a) => a.action)

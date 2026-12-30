@@ -3,11 +3,12 @@ import type { FastifyPluginAsync } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import type { Kysely } from 'kysely'
-import { AttendanceReport, AwardReport, EmergencyList, MoneyReport, PROGRAM_AREAS, Problem, SeasonReport, TallyReport, approves, type PrivateDetail } from 'shared'
+import { AttendanceReport, AwardReport, EmergencyList, MoneyReport, PROGRAM_AREAS, Problem, SeasonReport, ServicePinInput, ServicePins, TallyReport, UNIFORM_SIZES, UniformSizes, WallChart, approves, type PrivateDetail } from 'shared'
 import type { Database } from '../db.js'
 import type { Sealer } from '../crypto.js'
 import { audit, has, inSection, onCalendars, sectionOf, seesForms, seesRoster } from '../rules.js'
 import type { Me } from 'shared'
+import { loadCatalogue, loadManyRecords, progressOf } from '../progress.js'
 import { plain } from '../ics.js'
 import { charges, handlesMoney } from './fees.js'
 import { emergencyPdf } from '../emergencypdf.js'
@@ -104,8 +105,16 @@ export function reportRoutes(db: Kysely<Database>, sealer: Sealer, webDir?: stri
       }
     }
     const maySee = (me: Me) => seesRoster(me) && has(me, 'private')
+    /** A Scouter without the medical tick still gets the list of an event from the day before it starts to the day after it ends: whoever runs the night needs it. */
+    async function onTheDay(me: Me, eventId: number) {
+      if (me.role !== 'leader') return false
+      const e = await db.selectFrom('event').select(['starts_at', 'ends_at']).where('id', '=', eventId).executeTakeFirst()
+      if (!e) return false
+      const day = 86400000, now = Date.now()
+      return now >= e.starts_at.getTime() - day && now <= (e.ends_at ?? e.starts_at).getTime() + day
+    }
     app.get('/api/events/:id/emergency-list', { schema: { params: Id, response: { 200: EmergencyList, 403: Problem, 404: Problem } } }, async (req, reply) => {
-      if (!maySee(req.me!)) return reply.code(403).send(no)
+      if (!maySee(req.me!) && !(await onTheDay(req.me!, req.params.id))) return reply.code(403).send(no)
       const list = await emergency(req.params.id)
       if (!list) return reply.code(404).send({ error: 'no such event' })
       await audit(db, req.me!, 'emergency list viewed', { event: list.event.id, people: list.people.length })
@@ -116,7 +125,7 @@ export function reportRoutes(db: Kysely<Database>, sealer: Sealer, webDir?: stri
     // Without contacts it is the copy for approval: for any leader, the commissioner and the committee.
     app.get('/api/events/:id/emergency-plan.pdf', { schema: { params: Id, querystring: Type.Object({ contacts: Type.Optional(Type.Boolean()), inline: Type.Optional(Type.Boolean()) }) } }, async (req, reply) => {
       const planOnly = req.query.contacts === false
-      if (planOnly ? !seesForms(req.me!) : !maySee(req.me!)) return reply.code(403).send(no)
+      if (planOnly ? !seesForms(req.me!) : !maySee(req.me!) && !(await onTheDay(req.me!, req.params.id))) return reply.code(403).send(no)
       const full = await emergency(req.params.id)
       if (!full) return reply.code(404).send({ error: 'no such event' })
       const youth = full.people.filter((x) => x.kind === 'youth').length
@@ -238,7 +247,25 @@ export function reportRoutes(db: Kysely<Database>, sealer: Sealer, webDir?: stri
         if (r.kind === 'add') m.inRange += amount
         m.entries.push({ day, amount, set: r.kind === 'set', notes: r.notes, eventId: r.event_id, eventTitle: r.title ?? null })
       }
-      return { kinds: kinds.map((k) => ({ requirementId: k.id, label: label(k) })), requirementId, members: [...members.values()].filter((m) => m.active || m.entries.length) }
+      // Adults keep no badge count, so theirs is worked out from what they came to in the section's events.
+      const came = await db.selectFrom('event_attendance').innerJoin('member', 'member.id', 'event_attendance.member_id').innerJoin('event', 'event.id', 'event_attendance.event_id')
+        .select(['member.id', 'member.first_name', 'member.last_name', 'event.id as event_id', 'event.service_hours'])
+        .where('member.kind', '<>', 'youth').where('event.status', '<>', 'cancelled').where(onCalendars([sectionOf(req.me!)]))
+        .where('event.starts_at', '>=', new Date(`${req.query.from}T00:00:00-05:00`)).where('event.starts_at', '<', new Date(new Date(`${req.query.to}T00:00:00-05:00`).getTime() + 86400000))
+        .orderBy('member.last_name').orderBy('member.first_name').execute()
+      const eventIds = [...new Set(came.map((c) => c.event_id))]
+      const shifts = eventIds.length
+        ? await db.selectFrom('event_shift_signup').innerJoin('event_shift', 'event_shift.id', 'event_shift_signup.shift_id').select(['event_shift.event_id', 'event_shift_signup.member_id', 'event_shift.starts_at', 'event_shift.ends_at']).where('event_shift.event_id', 'in', eventIds).execute()
+        : []
+      const adults = new Map<number, { memberId: number; name: string; events: number; hours: number }>()
+      for (const c of came) {
+        const a = adults.get(c.id) ?? { memberId: c.id, name: `${c.first_name} ${c.last_name}`.trim(), events: 0, hours: 0 }
+        adults.set(c.id, a)
+        const on = shifts.filter((x) => x.event_id === c.event_id && x.member_id === c.id && x.starts_at && x.ends_at)
+        a.events++
+        a.hours += on.length ? on.reduce((n, x) => n + (x.ends_at!.getTime() - x.starts_at!.getTime()) / 3600000, 0) : Number(c.service_hours)
+      }
+      return { kinds: kinds.map((k) => ({ requirementId: k.id, label: label(k) })), requirementId, members: [...members.values()].filter((m) => m.active || m.entries.length), adults: [...adults.values()].filter((a) => a.hours > 0).map((a) => ({ ...a, hours: Math.round(a.hours * 4) / 4 })) }
     })
 
     // Badges awarded between two dates, badge by badge.
@@ -255,6 +282,70 @@ export function reportRoutes(db: Kysely<Database>, sealer: Sealer, webDir?: stri
         b.awards.push({ memberId: r.member_id, name: `${r.first_name} ${r.last_name}`.trim(), day: dayOf(r.at), handedOut: !!r.presented_on })
       }
       return out
+    })
+
+    // Years-of-service pins: how long each active member has been in Scouting, and the highest pin recorded as given.
+    const pins = async (me: Me) => {
+      const rows = await db.selectFrom('member').leftJoin('service_pin', 'service_pin.member_id', 'member.id')
+        .select(['member.id', 'member.first_name', 'member.last_name', 'member.kind', 'member.scouting_since', 'member.joined_on', 'service_pin.years', 'service_pin.given_on'])
+        .where('member.status', '=', 'active').where('member.kind', 'in', ['youth', 'leader']).where(inSection(db, sectionOf(me))).orderBy('member.first_name').orderBy('member.last_name').execute()
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' })
+      const whole = (since: string) => { const n = Number(today.slice(0, 4)) - Number(since.slice(0, 4)) - (today.slice(5) < since.slice(5) ? 1 : 0); return Math.max(0, n) }
+      return {
+        people: rows.map((m) => {
+          const since = m.scouting_since ?? m.joined_on
+          return { memberId: m.id, name: `${m.first_name} ${m.last_name}`.trim(), kind: m.kind, since: since ? String(since).slice(0, 10) : null, years: since ? whole(String(since).slice(0, 10)) : 0, given: m.years ?? 0, givenOn: m.given_on ? String(m.given_on).slice(0, 10) : null }
+        }),
+        may: { give: has(me, 'badges') || has(me, 'administer') },
+      }
+    }
+    app.get('/api/reports/pins', { schema: { response: { 200: ServicePins, 403: Problem } } }, async (req, reply) => (leader(req.me!) ? pins(req.me!) : reply.code(403).send(no)))
+    app.post('/api/reports/pins', { schema: { body: ServicePinInput, response: { 200: ServicePins, 403: Problem, 404: Problem } } }, async (req, reply) => {
+      const me = req.me!
+      if (!leader(me) || !(has(me, 'badges') || has(me, 'administer'))) return reply.code(403).send(no)
+      const { memberId, years } = req.body
+      const m = await db.selectFrom('member').select('id').where('id', '=', memberId).where(inSection(db, sectionOf(me))).executeTakeFirst()
+      if (!m) return reply.code(404).send({ error: 'no such member' })
+      if (years === 0) await db.deleteFrom('service_pin').where('member_id', '=', memberId).execute()
+      else {
+        const set = { years, given_on: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' }), given_by: me.name }
+        await db.insertInto('service_pin').values({ member_id: memberId, ...set }).onConflict((oc) => oc.column('member_id').doUpdateSet(set)).execute()
+      }
+      await audit(db, me, 'service pin recorded', { member: memberId, years })
+      return pins(me)
+    })
+
+    // Who wears which size of uniform shirt: the active youth and Scouters of the section.
+    app.get('/api/reports/uniforms', { schema: { response: { 200: UniformSizes, 403: Problem } } }, async (req, reply) => {
+      if (!leader(req.me!)) return reply.code(403).send(no)
+      const rows = await db.selectFrom('member').select(['id', 'first_name', 'last_name', 'kind', 'uniform_size']).where('status', '=', 'active').where('kind', 'in', ['youth', 'leader']).where(inSection(db, sectionOf(req.me!))).orderBy('first_name').orderBy('last_name').execute()
+      const person = (m: (typeof rows)[number]) => ({ memberId: m.id, name: `${m.first_name} ${m.last_name}`.trim(), kind: m.kind })
+      const order = (size: string) => { const i = (UNIFORM_SIZES as readonly string[]).indexOf(size); return i < 0 ? 99 : i }
+      const sizes = [...new Set(rows.map((m) => m.uniform_size).filter(Boolean))].sort((a, b) => order(a) - order(b) || a.localeCompare(b))
+      return { sizes: sizes.map((size) => ({ size, people: rows.filter((m) => m.uniform_size === size).map(person) })), unknown: rows.filter((m) => !m.uniform_size).map(person) }
+    })
+
+    // The wall chart: each active youth of the section, with the stage reached in each Outdoor Adventure Skill.
+    app.get('/api/reports/wallchart', { schema: { response: { 200: WallChart, 403: Problem } } }, async (req, reply) => {
+      if (!leader(req.me!)) return reply.code(403).send(no)
+      const section = sectionOf(req.me!)
+      const youth = await db.selectFrom('member').leftJoin('patrol', 'patrol.id', 'member.patrol_id').select(['member.id', 'member.first_name', 'member.last_name', 'patrol.name as patrol'])
+        .where('member.section_id', '=', section).where('member.kind', '=', 'youth').where('member.status', '=', 'active').orderBy('patrol.name').orderBy('member.first_name').orderBy('member.last_name').execute()
+      const cat = await loadCatalogue(db)
+      const records = await loadManyRecords(db, youth.map((y) => y.id))
+      const staged = [...cat.badges.values()].filter((b) => b.oas_skill && b.oas_stage)
+      const skills = [...new Set(staged.map((b) => b.oas_skill!))].sort()
+      return {
+        skills,
+        youth: youth.map((y) => {
+          const p = progressOf(cat, records.get(y.id)!)
+          return {
+            memberId: y.id, name: `${y.first_name} ${y.last_name}`.trim(), group: y.patrol ?? '',
+            stages: skills.map((skill) => Math.max(0, ...staged.filter((b) => b.oas_skill === skill && p.badgeComplete(b.id)).map((b) => b.oas_stage!))),
+            others: [...p.awards.keys()].filter((id) => !cat.badges.get(id)?.oas_skill).length,
+          }
+        }),
+      }
     })
 
     // Money over a stretch of dates, member by member. For leaders who handle money.

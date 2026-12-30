@@ -1,16 +1,27 @@
 <script setup lang="ts">
-// Reports for leaders, each over a stretch of dates: attendance, a counted
-// requirement (volunteer hours, nights at camp), badges awarded, and money.
+// Every report on one page. The season report is for Scouters who see the roster, the commissioner and
+// the committee; attendance, hours and badges awarded for those who see the roster; money for those who handle it.
 import { computed, onMounted, ref, watch } from 'vue'
-import type { AttendanceReport, AwardReport, MoneyReport, TallyReport } from 'shared'
+import { useRoute, useRouter } from 'vue-router'
+import type { AttendanceReport, AwardReport, MoneyReport, ServicePins, TallyReport, UniformSizes, WallChart } from 'shared'
 import { api, problemText } from '../api'
 import { day, dollars, today } from '../lib/dates'
 import { useSession } from '../stores/session'
+import SeasonView from './SeasonView.vue'
+import { UiButton, UiCheck, UiField, UiInput, UiNotice, UiPageHeading, UiTag } from '../ui'
 
 const session = useSession()
-type Kind = 'attendance' | 'hours' | 'awards' | 'money'
-const KINDS = computed<[Kind, string][]>(() => [['attendance', 'Attendance'], ['hours', 'Hours and nights'], ['awards', 'Badges awarded'], ...(session.handlesMoney ? [['money', 'Money'] as [Kind, string]] : [])])
-const kind = ref<Kind>('attendance')
+type Kind = 'season' | 'attendance' | 'hours' | 'awards' | 'chart' | 'uniforms' | 'pins' | 'money'
+const KINDS = computed<[Kind, string][]>(() => [
+  ...(session.seesRoster || session.decidesForms ? [['season', 'Season'] as [Kind, string]] : []),
+  ...(session.seesRoster ? [['attendance', 'Attendance'], ['hours', 'Hours and nights'], ['awards', 'Badges awarded'], ['chart', 'Wall chart'], ['uniforms', 'Uniform sizes'], ['pins', 'Service pins']] as [Kind, string][] : []),
+  ...(session.seesRoster && session.handlesMoney ? [['money', 'Money'] as [Kind, string]] : []),
+])
+// The report in view is kept in the address, so a link or the back button returns to it.
+const route = useRoute()
+const router = useRouter()
+const kind = ref<Kind>(KINDS.value.find(([k]) => k === route.query.show)?.[0] ?? KINDS.value[0]?.[0] ?? 'season')
+watch(kind, (k) => void router.replace({ query: k === KINDS.value[0]?.[0] ? {} : { show: k } }))
 
 // The Scouting year starts in September.
 const now = today()
@@ -21,6 +32,18 @@ const attendance = ref<AttendanceReport | null>(null)
 const tally = ref<TallyReport | null>(null)
 const requirement = ref('')
 const awards = ref<AwardReport | null>(null)
+const chart = ref<WallChart | null>(null)
+const uniforms = ref<UniformSizes | null>(null)
+const pins = ref<ServicePins | null>(null)
+/** Youth and Scouters each in their own table. */
+const pinGroups = computed(() => [
+  { title: `${session.words.youth.charAt(0).toUpperCase()}${session.words.youth.slice(1)}s`, people: (pins.value?.people ?? []).filter((p) => p.kind !== 'leader') },
+  { title: 'Scouters', people: (pins.value?.people ?? []).filter((p) => p.kind === 'leader') },
+].filter((g) => g.people.length))
+async function givePin(memberId: number, years: number) {
+  try { pins.value = await api.giveServicePin(memberId, years) } catch (e) { problem.value = problemText(e) }
+}
+const short = (skill: string) => skill.replace(/ Skills$/, '')
 const money = ref<MoneyReport | null>(null)
 const grid = ref(false)
 const detail = ref(false)
@@ -28,11 +51,15 @@ const detail = ref(false)
 async function load() {
   problem.value = ''
   try {
+    if (kind.value === 'season') return
     if (kind.value === 'attendance') attendance.value = await api.attendanceReport(from.value, to.value)
     else if (kind.value === 'hours') {
       tally.value = await api.tallyReport(from.value, to.value, requirement.value || undefined)
       requirement.value = tally.value.requirementId
     } else if (kind.value === 'awards') awards.value = await api.awardReport(from.value, to.value)
+    else if (kind.value === 'chart') chart.value = await api.wallChart()
+    else if (kind.value === 'uniforms') uniforms.value = await api.uniformSizes()
+    else if (kind.value === 'pins') pins.value = await api.servicePins()
     else money.value = await api.moneyReport(from.value, to.value)
   } catch (e) {
     problem.value = problemText(e)
@@ -50,24 +77,22 @@ const print = () => window.print()
 </script>
 
 <template>
-  <div class="heading">
-    <h1>Reports</h1>
-    <button type="button" class="no-print" @click="print">Print</button>
-  </div>
-  <div class="segmented no-print" role="radiogroup" aria-label="Report">
+  <UiPageHeading title="Reports">
+    <UiButton class="no-print" @click="print">Print</UiButton>
+  </UiPageHeading>
+  <div v-if="KINDS.length > 1" class="ui-segmented no-print" role="radiogroup" aria-label="Report">
     <label v-for="[k, label] in KINDS" :key="k" :class="{ on: kind === k }"><input v-model="kind" type="radio" :value="k" />{{ label }}</label>
   </div>
-  <form class="form row no-print" @submit.prevent="load">
-    <label>From<input v-model="from" type="date" required /></label>
-    <label>To<input v-model="to" type="date" required /></label>
-    <label v-if="kind === 'hours' && tally" class="grow">What
-      <select v-model="requirement" @change="load"><option v-for="k in tally.kinds" :key="k.requirementId" :value="k.requirementId">{{ k.label }}</option></select>
-    </label>
-    <button type="submit">Show</button>
-    <label v-if="kind === 'attendance'" class="check"><input v-model="grid" type="checkbox" /> Event by event</label>
-    <label v-if="kind === 'hours'" class="check"><input v-model="detail" type="checkbox" /> Each entry</label>
+  <SeasonView v-if="kind === 'season'" embedded />
+  <form v-else-if="kind !== 'chart' && kind !== 'uniforms' && kind !== 'pins'" class="form row no-print" @submit.prevent="load">
+    <UiInput v-model="from" type="date" required label="From" />
+    <UiInput v-model="to" type="date" required label="To" />
+    <UiField v-if="kind === 'hours' && tally" v-slot="fl" label="What"><select :id="fl.id" class="ui-input" v-model="requirement" @change="load"><option v-for="k in tally.kinds" :key="k.requirementId" :value="k.requirementId">{{ k.label }}</option></select></UiField>
+    <UiButton type="submit">Show</UiButton>
+    <UiCheck v-if="kind === 'attendance'" v-model="grid">Event by event</UiCheck>
+    <UiCheck v-if="kind === 'hours'" v-model="detail">Each entry</UiCheck>
   </form>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
 
   <template v-if="kind === 'attendance' && attendance">
     <p class="quiet">Attendance: {{ total }} {{ total === 1 ? 'event' : 'events' }} with attendance taken, {{ from }} to {{ to }}.</p>
@@ -110,6 +135,14 @@ const print = () => window.print()
         </template>
       </tbody>
     </table>
+    <template v-if="tally.adults?.length">
+      <h2>Adults <span class="count">{{ tally.adults.length }}</span></h2>
+      <p class="quiet">Hours at events they came to, {{ from }} to {{ to }}.</p>
+      <table>
+        <thead><tr><th>Name</th><th class="num">Events</th><th class="num">Hours</th></tr></thead>
+        <tbody><tr v-for="a in tally.adults" :key="a.memberId"><td><RouterLink :to="`/members/${a.memberId}`">{{ a.name }}</RouterLink></td><td class="num">{{ a.events }}</td><td class="num">{{ num(a.hours) }}</td></tr></tbody>
+      </table>
+    </template>
   </template>
 
   <template v-if="kind === 'awards' && awards">
@@ -134,7 +167,7 @@ const print = () => window.print()
       <thead><tr><th>Name</th><th class="num">Charged</th><th class="num">Paid</th><th class="no-print"></th></tr></thead>
       <tbody>
         <tr v-for="m in money" :key="m.memberId">
-          <td><RouterLink :to="`/members/${m.memberId}`">{{ m.name }}</RouterLink><span v-if="m.kind !== 'youth'" class="tag">{{ m.kind }}</span></td>
+          <td><RouterLink :to="`/members/${m.memberId}`">{{ m.name }}</RouterLink><UiTag v-if="m.kind !== 'youth'">{{ m.kind }}</UiTag></td>
           <td class="num">{{ dollars(m.chargedCents) }}</td><td class="num">{{ dollars(m.paidCents) }}</td>
           <td class="no-print"><RouterLink v-if="m.paidCents" :to="`/members/${m.memberId}/receipt?from=${from}&to=${to}`">Receipt</RouterLink></td>
         </tr>
@@ -142,4 +175,60 @@ const print = () => window.print()
       </tbody>
     </table>
   </template>
+
+  <template v-if="kind === 'pins' && pins">
+    <p class="quiet">Years in Scouting, from “In Scouting since” on each member's page (or the day they joined), and the last year-pin recorded as given.</p>
+    <template v-for="g in pinGroups" :key="g.title">
+    <h2>{{ g.title }} <span class="count">{{ g.people.length }}</span></h2>
+    <div class="wide"><table class="attendance">
+      <thead><tr><th>Name</th><th>Since</th><th class="num">Years</th><th>Pin given</th><th class="no-print"></th></tr></thead>
+      <tbody>
+        <tr v-for="p in g.people" :key="p.memberId">
+          <td><RouterLink :to="`/members/${p.memberId}`">{{ p.name }}</RouterLink></td>
+          <td>{{ p.since ?? 'Not known' }}</td>
+          <td class="num">{{ p.since ? p.years : '' }}</td>
+          <td>{{ p.given ? `${p.given}-year${p.givenOn ? `, ${p.givenOn}` : ''}` : '' }} <strong v-if="p.years > p.given" class="due">{{ p.years }}-year pin due</strong></td>
+          <td class="no-print"><UiButton v-if="pins.may.give && p.years > p.given" variant="soft" @click="givePin(p.memberId, p.years)">Given</UiButton><UiButton v-else-if="pins.may.give && p.given" variant="link" @click="givePin(p.memberId, 0)">Undo</UiButton></td>
+        </tr>
+      </tbody>
+    </table></div>
+    </template>
+  </template>
+
+  <template v-if="kind === 'uniforms' && uniforms">
+    <p class="quiet">Uniform shirt sizes of the active youth and Scouters, for ordering. A size is set on the member's page, by a Scouter or the family.</p>
+    <p v-if="!uniforms.sizes.length" class="quiet">No sizes recorded yet.</p>
+    <table v-else class="attendance">
+      <thead><tr><th>Size</th><th class="num">How many</th><th>Who</th></tr></thead>
+      <tbody><tr v-for="z in uniforms.sizes" :key="z.size"><td>{{ z.size }}</td><td class="num">{{ z.people.length }}</td><td><template v-for="(p, i) in z.people" :key="p.memberId"><RouterLink :to="`/members/${p.memberId}`">{{ p.name }}</RouterLink>{{ i < z.people.length - 1 ? ', ' : '' }}</template></td></tr></tbody>
+    </table>
+    <p v-if="uniforms.unknown.length" class="quiet no-print">No size yet ({{ uniforms.unknown.length }}): <template v-for="(p, i) in uniforms.unknown" :key="p.memberId"><RouterLink :to="`/members/${p.memberId}`">{{ p.name }}</RouterLink>{{ i < uniforms.unknown.length - 1 ? ', ' : '' }}</template></p>
+  </template>
+
+  <template v-if="kind === 'chart' && chart">
+    <p class="quiet">Outdoor Adventure Skills: the stage each {{ session.words.youth }} has completed, as of today.</p>
+    <p v-if="!chart.youth.length" class="quiet">No active youth in this section.</p>
+    <div v-else class="scroll-x">
+      <table class="attendance wall">
+        <thead><tr><th>Name</th><th v-for="k in chart.skills" :key="k" class="tilt">{{ short(k) }}</th><th class="tilt">Other badges</th></tr></thead>
+        <tbody>
+          <template v-for="(y, i) in chart.youth" :key="y.memberId">
+            <tr v-if="y.group && y.group !== chart.youth[i - 1]?.group" class="sub"><td :colspan="chart.skills.length + 2"><strong>{{ y.group }}</strong></td></tr>
+            <tr>
+              <td><RouterLink :to="`/members/${y.memberId}`">{{ y.name }}</RouterLink></td>
+              <td v-for="(n, j) in y.stages" :key="j" class="mark" :data-stage="n || undefined">{{ n || '' }}</td>
+              <td class="mark">{{ y.others || '' }}</td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+  </template>
 </template>
+
+<style scoped>
+.wall td.mark { text-align: center; font-weight: 600; min-width: 2.2rem; }
+.wall td[data-stage] { background: color-mix(in srgb, var(--ok) 18%, transparent); }
+.due { color: var(--warn); display: block; }
+.wide { overflow-x: auto; }
+</style>

@@ -5,6 +5,7 @@ import type { GroupOverview } from 'shared'
 import { api, problemText } from '../api'
 import { day, dollars } from '../lib/dates'
 import { useSession } from '../stores/session'
+import { UiNotice, UiPageHeading, UiTag } from '../ui'
 
 const session = useSession()
 
@@ -24,8 +25,8 @@ const per = (youth: number, leaders: number) => (leaders ? `1 Scouter for ${(you
 </script>
 
 <template>
-  <div class="heading"><h1>Group overview</h1></div>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiPageHeading title="Group overview" />
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <template v-else-if="g">
     <section aria-label="Numbers">
       <h2>{{ session.section?.name ?? 'The group' }}</h2>
@@ -38,18 +39,9 @@ const per = (youth: number, leaders: number) => (leaders ? `1 Scouter for ${(you
     </section>
 
     <section aria-label="Screening and training">
-      <h2>Screening and training <span class="count">{{ g.lapsing.length }}</span></h2>
-      <p v-if="!g.lapsing.length" class="quiet">Nothing missing, expired or expiring in the next 60 days.</p>
-      <table v-else>
-        <tbody>
-          <tr v-for="(l, i) in g.lapsing" :key="i">
-            <td>{{ l.name }}</td><td>{{ l.what }}</td>
-            <td><span class="tag" :class="{ late: l.state !== 'soon' }">{{ STATE[l.state] }}</span></td>
-            <td class="quiet">{{ l.expiresOn ? day(l.expiresOn) : '' }}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p><RouterLink to="/qualifications">Every Scouter's qualifications</RouterLink></p>
+      <h2>Scouter readiness</h2>
+      <p><UiTag :tone="g.lapsing.some((l) => l.state !== 'soon') ? 'problem' : g.lapsing.length ? 'warn' : 'ok'">{{ g.lapsing.length ? `${g.lapsing.length} missing, run out or running out within 60 days` : 'Nothing missing or running out' }}</UiTag></p>
+      <p><RouterLink to="/qualifications">Scouter readiness: who is ready, screening and training</RouterLink></p>
     </section>
 
     <section aria-label="Coming up">
@@ -61,7 +53,7 @@ const per = (youth: number, leaders: number) => (leaders ? `1 Scouter for ${(you
           <tr v-for="e in g.coming" :key="e.eventId">
             <td><RouterLink :to="`/events/${e.eventId}`">{{ e.title }}</RouterLink><div class="quiet small">{{ day(e.startsAt) }}</div></td>
             <td>{{ e.youth }} youth, {{ e.leaders }} Scouters<div class="quiet small">{{ per(e.youth, e.leaders) }}</div></td>
-            <td><RouterLink v-if="e.form" :to="`/events/${e.eventId}/form`">{{ FORM[e.form] ?? e.form }}</RouterLink><span v-else-if="e.overnight" class="tag late">No form yet</span></td>
+            <td><RouterLink v-if="e.form" :to="`/events/${e.eventId}/form`">{{ FORM[e.form] ?? e.form }}</RouterLink><UiTag v-else-if="e.overnight" tone="problem">No form yet</UiTag></td>
           </tr>
         </tbody>
       </table>
@@ -99,7 +91,7 @@ const per = (youth: number, leaders: number) => (leaders ? `1 Scouter for ${(you
         <tbody>
           <tr v-for="d in g.decisions" :key="d.eventId">
             <td><RouterLink :to="`/events/${d.eventId}/form`">{{ d.title }}</RouterLink><div class="quiet small">{{ day(d.startsAt) }}</div></td>
-            <td><span class="tag" :class="{ late: d.status === 'returned' }">{{ d.status === 'approved' ? 'Approved' : d.status === 'returned' ? 'Sent back' : FORM[d.status] ?? d.status }}</span></td>
+            <td><UiTag :tone="d.status === 'returned' ? 'problem' : 'neutral'">{{ d.status === 'approved' ? 'Approved' : d.status === 'returned' ? 'Sent back' : FORM[d.status] ?? d.status }}</UiTag></td>
             <td>{{ d.mine ? 'You' : d.by }}, {{ day(d.decidedAt) }}<div v-if="d.note" class="quiet small">{{ d.note }}</div></td>
           </tr>
         </tbody>
