@@ -73,7 +73,8 @@ written into the code.
 `studio/` is off unless its Compose profile is started. It lets the people you
 allow into it describe a change in a chat window; a builder on another computer
 has an AI write the change, runs the tests, puts it on a preview copy, and
-anyone allowed into the Studio can then publish it to the real tracker. That is
+anyone allowed into the Studio can then publish it to the real tracker. Who is
+allowed: people who manage sign-ins, and those given the "studio" tick. That is
 a great deal of trust in those people and in the tests. Leave it off unless you
 have read `studio/server.mjs` and `studio/builder/builder.mjs` and want exactly
 that.

@@ -16,7 +16,7 @@ const session = useSession()
 setSelfNamer(async () => (/^parent of /i.test(session.me?.name ?? '') ? askText({ title: 'Your name', body: 'As it should appear on the list.', input: 'Name', yes: 'Save' }) : ''))
 onMounted(session.load)
 
-// The studio: asking for a change to the tracker, about the page being looked at. For those who administer and for testers;
+// The studio: asking for a change to the tracker, about the page being looked at. For those who administer and those with the "studio" tick;
 // not shown inside the studio's own frame.
 const route = useRoute()
 const framed = window.parent !== window

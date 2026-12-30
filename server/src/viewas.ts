@@ -12,7 +12,7 @@ const DOMAIN = 'test.invalid'
 /** Fixed stand-ins: the Group Commissioner, and a leader with the least access. */
 const FIXED: Record<string, { name: string; role: 'leader' | 'commissioner' | 'committee'; permissions: Permission[] }> = {
   // For the build only: every page at once. It goes when the switcher is turned off; to remove it sooner, take out this line and its entry in personas().
-  debug: { name: 'Sees everything (test)', role: 'commissioner', permissions: PERMISSIONS.filter((p) => p !== 'tester') },
+  debug: { name: 'Sees everything (test)', role: 'commissioner', permissions: PERMISSIONS.filter((p) => p !== 'tester' && p !== 'studio') },
   committee: { name: 'Group Committee (test)', role: 'committee', permissions: [] },
   commissioner: { name: 'Group Commissioner (test)', role: 'commissioner', permissions: [] },
   leader: { name: 'Senior Scouter (test)', role: 'leader', permissions: ['senior'] },

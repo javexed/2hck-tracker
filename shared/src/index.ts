@@ -14,6 +14,7 @@ export const PERMISSIONS = [
   'it', // set up how email and texts are sent
   'tester', // use the role switcher while it is switched on (the build only)
   'senior', // a leader who is a Senior Scouter: everything a leader has
+  'studio', // ask the Studio for changes to the tracker and publish them to the real one
 ] as const
 /** Permissions that are no use without the roster: ticking one gives "basic" too. */
 export const NEEDS_BASIC: readonly string[] = ['private', 'money', 'schedule', 'badges', 'messages']
@@ -1410,7 +1411,8 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   badges: 'Sign off requirements and award badges',
   messages: 'Send messages and answer families',
   it: 'IT: set up how email and texts are sent',
-  tester: 'Testing: use the role switcher, which can see everything while it is on, and the studio',
+  tester: 'Testing: use the role switcher, which can see everything while it is on',
+  studio: 'Studio: ask for changes to the tracker and publish them for everyone',
   senior: 'Senior Scouter',
 }
 export const ROLE_NAMES: Record<Role, string> = { leader: 'Leader', parent: 'Parent', youth: 'Youth', commissioner: 'Group Commissioner', committee: 'Group Committee' }

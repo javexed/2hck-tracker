@@ -58,7 +58,7 @@ export const useSession = defineStore('session', () => {
   const seesRoster = computed(() => staff(me.value?.role) && (may('basic') || may('administer')))
   const editsRoster = computed(() => may('administer'))
   /** The studio lets these in (studio/server.mjs asks the tracker the same thing). */
-  const opensStudio = computed(() => may('administer') || may('tester'))
+  const opensStudio = computed(() => may('administer') || may('studio'))
   const schedules = computed(() => staff(me.value?.role) && may('schedule'))
   const decidesForms = computed(() => approves(me.value?.role))
   const seesForms = computed(() => decidesForms.value || seesRoster.value || schedules.value)

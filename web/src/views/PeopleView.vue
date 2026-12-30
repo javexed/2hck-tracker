@@ -112,7 +112,7 @@ const linkable = computed(() => members.value.filter((m) => m.status === 'active
           <td class="small">
             <template v-if="!p.active">Cannot sign in</template>
             <template v-else-if="p.role === 'leader'">{{ extras(p.permissions) }}</template>
-            <template v-else-if="staff(p.role) && p.permissions.length">{{ PERMISSIONS.every((x) => x === 'tester' || p.permissions.includes(x)) ? 'Everything' : p.permissions.map((x) => PERMISSION_LABELS[x as keyof typeof PERMISSION_LABELS]).join(' · ') }}</template>
+            <template v-else-if="staff(p.role) && p.permissions.length">{{ PERMISSIONS.every((x) => x === 'tester' || x === 'studio' || p.permissions.includes(x)) ? 'Everything' : p.permissions.map((x) => PERMISSION_LABELS[x as keyof typeof PERMISSION_LABELS]).join(' · ') }}</template>
             <template v-else-if="p.member">{{ p.member.name }}</template>
           </td>
           <td><RouterLink v-if="p.member" :to="`/members/${p.member.id}`">{{ p.member.name.split(' ')[0] }}'s page</RouterLink><UiButton v-else variant="link" @click="start(p)">Change</UiButton></td>
