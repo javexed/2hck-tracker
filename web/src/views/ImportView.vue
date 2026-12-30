@@ -135,7 +135,7 @@ async function discard() {
       </fieldset>
       <div class="terms">
         <UiCheck v-model="form.terms">I accept <a href="https://scoutstracker.ca/legal/termsofservice.html" target="_blank" rel="noopener noreferrer">ScoutsTracker's terms of service</a></UiCheck>
-        <p>ScoutsTracker may ask for them before the sign-in, and this import presses Accept for you. Section 5.4 says not to use automated means, which this is: going ahead is your decision.</p>
+        <p>This is a one-time copy of your own group's records. It signs in as you, once, reads what your login may see, and changes nothing there. ScoutsTracker may ask for its terms before the sign-in, and the import presses Accept in your name. Section 5.4 says not to use automated means; this acts for you, but it is a program: going ahead is your decision.</p>
       </div>
       <UiButton type="submit" :busy="busy" :disabled="!canStart">Sign in and copy</UiButton>
     </form>
