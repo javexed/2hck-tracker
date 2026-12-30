@@ -14,6 +14,8 @@ beforeAll(async () => {
   t = await setup('additions')
   await t.person('lead@example.com', 'leader', ['administer', 'basic', 'schedule', 'money', 'badges'])
   await t.person('helper@example.com', 'leader', ['basic'])
+  // Every leader handles money; a committee member given the roster alone does not.
+  await t.person('roster@example.com', 'committee', ['basic'])
   await t.person('committee@example.com', 'committee')
   await t.person('parent@example.com', 'parent')
   a = (await t.as('lead@example.com', 'POST', '/api/members', youth('Ash'))).json().id
@@ -35,7 +37,7 @@ describe('a fundraiser', () => {
     expect(await t.db.selectFrom('payment').select('id').execute()).toEqual([])
   })
   it('is for those who handle money, and only for members of the section', async () => {
-    expect((await t.as('helper@example.com', 'POST', '/api/fundraisers', { name: 'x', onDay: '2026-10-17', shares: [{ memberId: a, cents: 100 }] })).statusCode).toBe(403)
+    expect((await t.as('roster@example.com', 'POST', '/api/fundraisers', { name: 'x', onDay: '2026-10-17', shares: [{ memberId: a, cents: 100 }] })).statusCode).toBe(403)
     expect((await t.as('lead@example.com', 'POST', '/api/fundraisers', { name: 'x', onDay: '2026-10-17', shares: [{ memberId: cub, cents: 100 }] })).statusCode).toBe(400)
     expect((await t.as('lead@example.com', 'POST', '/api/fundraisers', { name: 'x', onDay: '2026-10-17', shares: [{ memberId: a, cents: 100 }, { memberId: a, cents: 100 }] })).statusCode).toBe(400)
   })
@@ -82,7 +84,7 @@ describe('records and gear', () => {
     const secret = closed.json().documents.find((d: { title: string }) => d.title === 'In camera').id
     const seen = (await t.as('helper@example.com', 'GET', '/api/records')).json()
     expect(seen.documents.map((d: { title: string }) => d.title)).toEqual(['November minutes'])
-    expect(seen.may).toEqual({ file: false, committee: false, gear: false })
+    expect(seen.may).toMatchObject({ file: false, committee: false, gear: true })
     expect((await t.as('helper@example.com', 'GET', `/api/records/${secret}/file`)).statusCode).toBe(404)
     const got = await t.as('committee@example.com', 'GET', `/api/records/${secret}/file`)
     expect(got.statusCode).toBe(200)
@@ -94,7 +96,10 @@ describe('records and gear', () => {
   })
   it('keep a gear list per section', async () => {
     const tent = { name: 'Tent', quantity: 4, condition: 'good', location: 'Shed', notes: '' }
-    expect((await t.as('helper@example.com', 'POST', '/api/equipment', tent)).statusCode).toBe(403)
+    // Any Scouter who sees the roster keeps the list; a parent does not.
+    expect((await t.as('parent@example.com', 'POST', '/api/equipment', tent)).statusCode).toBe(403)
+    const first = (await t.as('helper@example.com', 'POST', '/api/equipment', tent)).json().equipment
+    expect((await t.as('helper@example.com', 'DELETE', `/api/equipment/${first[0].id}`)).json().equipment).toEqual([])
     const added = (await t.as('lead@example.com', 'POST', '/api/equipment', tent)).json().equipment
     expect(added).toHaveLength(1)
     expect((await t.as('lead@example.com', 'PUT', `/api/equipment/${added[0].id}`, { ...tent, quantity: 3, condition: 'repair' })).json().equipment[0]).toMatchObject({ quantity: 3, condition: 'repair' })

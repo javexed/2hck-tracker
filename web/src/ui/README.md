@@ -45,5 +45,6 @@ or hex colours in a page. A section's colour is `var(--section)` inside an eleme
 A new component goes here when a second page needs the same thing. It gets a line in the table above, a part on the
 `/design` page with what it is for and an example, a label for screen readers, and a look at 360 pixels wide in both themes.
 
-Older pages still use the plain classes in `style.css` (`.button`, `.task-card`, `.segmented`, `.tag`); they are moved
-over as they are next changed. New pages and new parts of pages use the components.
+Every page uses the components (moved over on 2026-12-28). A few purpose-built controls keep their own classes in
+`style.css`: the Going / Maybe / Not going buttons (`.choice`), the month grid's arrows (`.icon-button`), the tick
+circles on a badge page, and a patrol's name typed in place. Fields side by side go in `.ui-row`.

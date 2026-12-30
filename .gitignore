@@ -8,3 +8,4 @@ private/
 export*/
 *.dump
 *.sql.gz
+scoutstracker-copy*/

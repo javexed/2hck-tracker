@@ -8,7 +8,7 @@ import { Type } from 'typebox'
 import type { Kysely, Selectable } from 'kysely'
 import { Problem, ReplyInput, ThreadDetail, ThreadInput, ThreadSummary, type Me } from 'shared'
 import type { Database, ThreadTable } from '../db.js'
-import { audit, ownMemberIds, sendsMessages } from '../rules.js'
+import { answersFamilies as sendsMessages, audit, ownMemberIds } from '../rules.js'
 import { switchedOn } from '../sender.js'
 
 /** The conversations someone may see: all for the team, otherwise their own and their youth's. */
@@ -30,8 +30,9 @@ export async function notify(db: Kysely<Database>, mode: 'off' | 'test', t: Sele
     const parents = t.member_id ? (await db.selectFrom('member_viewer').select('email').where('member_id', '=', t.member_id).execute()).map((r) => r.email) : []
     to = [...new Set([t.started_by_email, ...parents])]
   } else {
-    to = (await db.selectFrom('person').innerJoin('permission', 'permission.person_id', 'person.id').select('person.email')
-      .where('permission.permission', '=', 'messages').where('person.role', '=', 'leader').where('person.active', '=', true).where('person.email', 'not like', '%@test.invalid').execute()).map((r) => r.email)
+    // Every leader answers families: there is one level of leader.
+    to = (await db.selectFrom('person').select('person.email')
+      .where('person.role', '=', 'leader').where('person.active', '=', true).where('person.email', 'not like', '%@test.invalid').execute()).map((r) => r.email)
   }
   to = to.filter((e) => e !== line.authorEmail && !e.endsWith('@test.invalid'))
   if (!to.length) return

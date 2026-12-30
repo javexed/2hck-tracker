@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { UiButton, UiNotice, UiPageHeading, ask } from '../ui'
+import { UiButton, UiInput, UiNotice, UiPageHeading, ask } from '../ui'
 import { computed, onMounted, reactive, ref } from 'vue'
 import type { MemberBadge, MemberDetail } from 'shared'
 import { api, problemText } from '../api'
@@ -108,8 +108,8 @@ const by = (who: string) => (who ? ` by ${who}` : '')
       {{ session.me?.role === 'youth' ? 'Finished one? Tap “I did this”. A parent says yes, then a leader signs it off.' : `Tap “${name} did this” for what is finished. A leader then signs it off.` }}
     </p>
     <div v-if="may.signOff" class="row recordbar">
-      <label>Date<input v-model="on" type="date" :max="today()" required /></label>
-      <label class="grow">Note<input v-model="note" maxlength="500" /></label>
+      <UiInput v-model="on" type="date" :max="today()" required label="Date" />
+      <UiInput v-model="note" maxlength="500" label="Note" :required="false" />
       <template v-if="may.signOff">
         <UiButton v-if="!progress.award" :busy="busy" @click="award">Award</UiButton>
         <UiButton v-else variant="link" :disabled="busy" @click="unaward">Remove award</UiButton>
@@ -144,16 +144,15 @@ const by = (who: string) => (who ? ` by ${who}` : '')
                 {{ day(e.event?.startsAt ?? e.at) }}: {{ e.kind === 'set' ? `set to ${e.amount}` : e.amount >= 0 ? `+${e.amount}` : e.amount }}{{ by(e.recordedBy) }}
                 <template v-if="e.event"> · <RouterLink :to="`/events/${e.event.id}`">{{ e.event.title }}</RouterLink></template>
                 <template v-else-if="e.notes"> · {{ e.notes }}</template>
-                <button v-if="may.signOff" type="button" class="link small" :disabled="busy" :aria-label="`Remove entry of ${day(e.at)}`"
-                  @click="removeTally(r, e.id)">Remove</button>
+                <UiButton v-if="may.signOff" variant="link" class="small" :disabled="busy" :aria-label="`Remove entry of ${day(e.at)}`" @click="removeTally(r, e.id)">Remove</UiButton>
               </li>
             </ul>
             <form v-if="may.signOff" class="row tight" @submit.prevent="addTally(r)">
-              <select v-model="form(r).kind" aria-label="Add or set">
+              <select class="ui-input" v-model="form(r).kind" aria-label="Add or set">
                 <option value="add">Add</option>
                 <option value="set">Set total to</option>
               </select>
-              <input v-model.number="form(r).amount" type="number" step="0.5" aria-label="Amount" class="short" required />
+              <input v-model.number="form(r).amount" type="number" step="0.5" aria-label="Amount" class="ui-input short" required />
               <UiButton type="submit" :disabled="busy">Save</UiButton>
             </form>
           </details>

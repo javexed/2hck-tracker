@@ -37,9 +37,9 @@ settings help when trying things: `MESSAGING=test` keeps every email and text in
 the tracker's test centre instead of sending it, and `VIEW_AS=on` shows a switch
 for looking at the pages as a parent, a youth or another role.
 
-A new tracker has no badges. The badge catalogue is not part of this repository:
-it is loaded by `server/src/import/catalogue.ts` from a `tables.json` and a folder
-of pictures that you supply.
+A new tracker has no badges: the badge catalogue is not part of this repository.
+A group that uses ScoutsTracker can bring its own records over, catalogue
+included: see [docs/importing-from-scoutstracker.md](docs/importing-from-scoutstracker.md). Registrations and training can be read from MyScouts: see [docs/importing-from-myscouts.md](docs/importing-from-myscouts.md).
 
 ## Sign-in
 
@@ -73,7 +73,8 @@ written into the code.
 `studio/` is off unless its Compose profile is started. It lets the people you
 allow into it describe a change in a chat window; a builder on another computer
 has an AI write the change, runs the tests, puts it on a preview copy, and
-anyone allowed into the Studio can then publish it to the real tracker. That is
+anyone allowed into the Studio can then publish it to the real tracker. Who is
+allowed: people who manage sign-ins, and those given the "studio" tick. That is
 a great deal of trust in those people and in the tests. Leave it off unless you
 have read `studio/server.mjs` and `studio/builder/builder.mjs` and want exactly
 that.

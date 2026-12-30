@@ -4,6 +4,7 @@ import { PROPOSAL_STATUS, type Proposal } from 'shared'
 import { api } from '../api'
 import { day } from '../lib/dates'
 import { useSession } from '../stores/session'
+import { UiButton, UiNotice, UiPageHeading } from '../ui'
 
 const session = useSession()
 const all = ref<Proposal[] | null>(null)
@@ -24,11 +25,10 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="heading">
-    <h1>{{ youth ? 'Events you suggested' : `Events suggested by ${session.words.youth}s` }}</h1>
-    <RouterLink v-if="session.suggests" to="/suggest" class="button">Suggest an event</RouterLink>
-  </div>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiPageHeading :title="youth ? 'Events you suggested' : `Events suggested by ${session.words.youth}s`">
+    <UiButton v-if="session.suggests" to="/suggest">Suggest an event</UiButton>
+  </UiPageHeading>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <p v-else-if="!all" class="quiet">Loading…</p>
   <p v-else-if="!all.length" class="all-done">{{ youth ? 'You have not suggested an event yet.' : `No ${session.words.youth} has suggested an event yet.` }}</p>
   <section v-for="g in groups" :key="g.title" class="task" :aria-label="g.title">

@@ -103,3 +103,11 @@ td .ui-button.link, li .ui-button.link { vertical-align: baseline; }
 .ui-button.small { font-size: var(--text-small); }
 .ui-button { box-sizing: border-box; }
 .paperwork .paper .ui-button { white-space: nowrap; }
+
+/* Fields and buttons side by side: the older .row, and .ui-row for new pages. */
+.row > .ui-field, .ui-row > .ui-field { flex: 1 1 11rem; margin: 0; }
+.row > .ui-button, .ui-row > .ui-button { flex: none; }
+.ui-row { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3) var(--space-4); margin: var(--space-3) 0; }
+.ui-input.short { width: 8rem; }
+.ui-field:has(> input[type='date']), .ui-field:has(> input[type='time']), .ui-field:has(> input[type='number']) { flex-grow: 0; }
+fieldset .ui-check, .checklist .ui-check { align-items: flex-start; padding: var(--space-1) 0; min-height: 0; }

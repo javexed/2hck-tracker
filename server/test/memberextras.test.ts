@@ -10,6 +10,8 @@ beforeAll(async () => {
   t = await setup('memberextras')
   await t.person('admin@example.com', 'leader', ['administer', 'basic', 'private'])
   await t.person('basic@example.com', 'leader', ['basic'])
+  // Every leader sees private details; a committee member given the roster alone does not.
+  await t.person('roster@example.com', 'committee', ['basic'])
   await t.person('mum@example.com', 'parent', [])
   await t.person('other@example.com', 'parent', [])
   const m = await t.db.insertInto('member').values([{ first_name: 'Kim', last_name: 'K', kind: 'youth', role: 'scout' }, { first_name: 'Lee', last_name: 'L', kind: 'youth', role: 'scout' }]).returning('id').execute()
@@ -20,7 +22,7 @@ afterAll(async () => t?.close())
 
 describe('notes on a member', () => {
   it('are for leaders who may see private details, and are stored sealed', async () => {
-    expect((await t.as('basic@example.com', 'POST', `/api/members/${kim}/notes`, { body: 'x' })).statusCode).toBe(404)
+    expect((await t.as('roster@example.com', 'POST', `/api/members/${kim}/notes`, { body: 'x' })).statusCode).toBe(404)
     expect((await t.as('mum@example.com', 'GET', `/api/members/${kim}/notes`)).statusCode).toBe(404)
     const notes = (await t.as('admin@example.com', 'POST', `/api/members/${kim}/notes`, { body: 'Needs a quiet tent.' })).json()
     expect(notes).toMatchObject([{ body: 'Needs a quiet tent.' }])

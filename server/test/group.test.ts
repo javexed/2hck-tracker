@@ -54,7 +54,7 @@ describe('the commissioner and the committee', () => {
     expect((await t.as('kev@example.com', 'POST', '/api/incidents', incident)).statusCode).toBe(403)
     expect((await t.as('mum@example.com', 'GET', '/api/incidents')).statusCode).toBe(403)
     const made = (await t.as('admin@example.com', 'POST', '/api/incidents', incident)).json()
-    expect(made.may).toEqual({ record: true, review: false })
+    expect(made.may).toEqual({ record: true, review: false, report: false })
     const id = made.incidents[0].id
     expect((await t.as('admin@example.com', 'PUT', `/api/incidents/${id}/review`, { note: '' })).statusCode).toBe(403)
     expect((await t.as('kev@example.com', 'GET', '/api/home')).json().team.group.incidents).toBe(1)

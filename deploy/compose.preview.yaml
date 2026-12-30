@@ -14,6 +14,7 @@ services:
       DATABASE_URL: postgres://tracker:${DB_PASSWORD}@preview-db:5432/tracker
       VIEW_AS: "on"
       MESSAGING: test
+      DEMO: "on"
     depends_on:
       preview-db: { condition: service_healthy }
     restart: unless-stopped

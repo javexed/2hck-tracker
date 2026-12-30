@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { EVENT_KINDS, LED_BY, PROGRAM_AREAS, type BadgeDetail, type BadgeSummary, type EventInput, type EventPlanInput } from 'shared'
+import { EVENT_KINDS, REPEAT_MAX, LED_BY, PROGRAM_AREAS, RISK_TIERS, type RiskTier, type BadgeDetail, type BadgeSummary, type EventInput, type EventPlanInput } from 'shared'
 import { api, problemText } from '../api'
 import { toLocalInput } from '../lib/dates'
 import { useSession } from '../stores/session'
+import { UiButton, UiCheck, UiField, UiInput, UiNotice, UiPageHeading, UiSegmented, UiSelect, UiTextarea, ask, toast } from '../ui'
 
 const session = useSession()
 
 const props = defineProps<{ id?: number }>()
 const router = useRouter()
 // /events/new?from=12 starts from a copy of event 12.
-const copyOf = Number(useRoute().query.from) || undefined
+const idea = useRoute().query
+const copyOf = Number(idea.from) || undefined
 // A copy starts with the other outing's emergency response plan; an event being edited keeps its own, which has its own page.
 let copiedPlan: EventPlanInput | null = null
 const problem = ref('')
@@ -21,27 +23,77 @@ const busy = ref(false)
 const f = ref({
   title: '', kind: '', allDay: false, day: '', startTime: '', endTime: '', manyDays: false, endDay: '', location: '', status: 'scheduled' as EventInput['status'],
   description: '', leaderNotes: '', costYouth: '', costLeader: '', signupsOpen: true, requirementIds: [] as string[], nights: 0, hikes: 0, serviceHours: 0,
-  leadersOnly: false, guestsAllowed: false, costGuest: '', noAttendance: false, areas: [] as string[], ledBy: '' as NonNullable<EventInput['ledBy']>, lead: '', aims: '',
+  leadersOnly: false, adultsOnly: false, guestsAllowed: false, costGuest: '', noAttendance: false, riskTier: '' as RiskTier, areas: [] as string[], ledBy: '' as NonNullable<EventInput['ledBy']>, lead: '', aims: '',
+  // A new event starts with both reminders on; one being edited or copied shows what it has.
+  askAgain: true, askAgainDays: 3, remindGoing: true,
 })
 
 onMounted(async () => {
   try {
     catalogue.value = await api.badges()
-    if (props.id === undefined && copyOf === undefined) return
+    // /events/new?title=…&about=…&area=… starts from an activity idea.
+    if (props.id === undefined && copyOf === undefined) {
+      if (typeof idea.title === 'string') Object.assign(f.value, { title: idea.title.slice(0, 150), description: typeof idea.about === 'string' ? idea.about.slice(0, 4000) : '', areas: typeof idea.area === 'string' && idea.area ? [idea.area] : [] })
+      return
+    }
     const e = await api.event((props.id ?? copyOf)!)
     f.value = {
       title: e.title, kind: e.kind, allDay: e.allDay, day: toLocalInput(e.startsAt, true), startTime: toLocalInput(e.startsAt).slice(11), endTime: toLocalInput(e.endsAt).slice(11),
       manyDays: !!e.endsAt && toLocalInput(e.endsAt, true) !== toLocalInput(e.startsAt, true), endDay: toLocalInput(e.endsAt, true), location: e.location, status: e.status,
       description: e.description, leaderNotes: e.leaderNotes ?? '', costYouth: e.costYouthCents ? String(e.costYouthCents / 100) : '',
       costLeader: e.costLeaderCents ? String(e.costLeaderCents / 100) : '', signupsOpen: e.signupsOpen, requirementIds: e.requirements.map((r) => r.id), nights: e.nights, hikes: e.hikes, serviceHours: e.serviceHours,
-      leadersOnly: e.leadersOnly, guestsAllowed: e.guestsAllowed, costGuest: e.costGuestCents ? String(e.costGuestCents / 100) : '', noAttendance: e.noAttendance, areas: [...e.areas], ledBy: e.ledBy as NonNullable<EventInput['ledBy']>, lead: e.lead, aims: e.aims,
+      leadersOnly: e.leadersOnly, adultsOnly: e.adultsOnly, guestsAllowed: e.guestsAllowed, costGuest: e.costGuestCents ? String(e.costGuestCents / 100) : '', noAttendance: e.noAttendance, riskTier: e.riskTier, areas: [...e.areas], ledBy: e.ledBy as NonNullable<EventInput['ledBy']>, lead: e.lead, aims: e.aims,
+      askAgain: !!e.reminders?.askAgainDays, askAgainDays: e.reminders?.askAgainDays ?? 3, remindGoing: !!e.reminders?.remindGoing,
     }
+    if (props.id !== undefined) went.value = { asked: e.reminders?.askedAgainAt ?? null, reminded: e.reminders?.remindedAt ?? null }
+    if (props.id !== undefined) later.value = e.series?.later ?? 0
     if (props.id === undefined) copiedPlan = { firstAiders: e.firstAiders, hospital: e.hospital, meetingPoint: e.meetingPoint, pin: e.pin, route: e.route, evacuation: e.evacuation, emergencyDriver: e.emergencyDriver, equipment: e.equipment, risks: e.risks }
     for (const badgeId of new Set(e.requirements.map((r) => r.badgeId))) await addBadge(badgeId)
   } catch (e) {
     problem.value = problemText(e)
   }
 })
+
+// Repeating. A new event can be made many times over, a week or more apart, up to a last day.
+// One of a series is changed by itself, or with all that come after it.
+const repeat = ref<0 | 1 | 2 | 4>(0)
+const until = ref('')
+const REPEATS = [{ value: 0 as const, label: 'Once' }, { value: 1 as const, label: 'Weekly' }, { value: 2 as const, label: '2 weeks' }, { value: 4 as const, label: '4 weeks' }]
+/** The last day offered first: the end of June that closes the Scouting year the first day is in. */
+const yearEnd = (day: string) => { const y = Number(day.slice(0, 4)); return `${day.slice(5) > '06-30' ? y + 1 : y}-06-30` }
+// Who an event is for: youth with their families, adults (parents and Scouters, each for themselves), or leaders only.
+const FOR_WHOM = [{ value: 'families', label: 'Youth and families' }, { value: 'adults', label: 'Adults: parents and Scouters' }, { value: 'leaders', label: 'Leaders only' }]
+const forWhom = computed(() => (f.value.leadersOnly ? 'leaders' : f.value.adultsOnly ? 'adults' : 'families'))
+function setForWhom(v: string | undefined) {
+  f.value.leadersOnly = v === 'leaders'
+  // An adult usually brings a partner or a guest.
+  if (v === 'adults' && !f.value.adultsOnly) f.value.guestsAllowed = true
+  f.value.adultsOnly = v === 'adults'
+}
+
+watch(() => [repeat.value, f.value.day], () => { if (repeat.value && f.value.day && (!until.value || until.value < f.value.day)) until.value = yearEnd(f.value.day) })
+const repeats = computed(() => {
+  if (!repeat.value || !f.value.day || !until.value) return null
+  let n = 1, last = f.value.day
+  for (let next = plusDays(last, repeat.value * 7); next <= until.value && n <= REPEAT_MAX; next = plusDays(next, repeat.value * 7)) { n++; last = next }
+  return { n, last: new Date(`${last}T12:00`).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) }
+})
+const later = ref(0)
+
+// Reminders the tracker sends by itself, each once, at 9 in the morning on its day.
+const went = ref<{ asked: string | null; reminded: string | null }>({ asked: null, reminded: null })
+const DAYS_BEFORE = [1, 2, 3, 5, 7, 10, 14]
+const moved = ref(false)
+/** When a reminder set for that many days before would go, said back; or that its day has passed. */
+function goes(daysBefore: number, sentAt: string | null) {
+  if (sentAt && !moved.value) return `Sent ${new Date(sentAt).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' })}`
+  if (!f.value.day) return ''
+  const on = plusDays(f.value.day, -daysBefore)
+  const today = toLocalInput(new Date().toISOString(), true)
+  if (on < today) return 'That day has passed: nothing goes out'
+  return `Goes ${on === today ? 'today' : new Date(`${on}T12:00`).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' })}${on === today ? ', before 8 p.m.' : ' at 9 a.m.'}`
+}
+const following = ref(false)
 
 // When it is: one date with a start and an end time; "More than one day" adds a last day, "All day" hides the times.
 // A new event's end follows its start, by the type of event, until the leader sets the end themself.
@@ -124,14 +176,25 @@ async function save() {
     title: v.title, kind: v.kind, startsAt: startsAt.toISOString(), endsAt: endsAt ? endsAt.toISOString() : null, allDay: v.allDay,
     location: v.location, status: v.status, description: v.description, leaderNotes: v.leaderNotes,
     costYouthCents: cents(v.costYouth), costLeaderCents: cents(v.costLeader), requirementIds: v.requirementIds,
-    leadersOnly: v.leadersOnly, ...(copiedPlan ?? {}), guestsAllowed: v.guestsAllowed && !v.noAttendance, costGuestCents: v.guestsAllowed ? cents(v.costGuest) : 0, noAttendance: v.noAttendance, signupsOpen: v.signupsOpen && !v.noAttendance, areas: v.areas as EventInput['areas'], ledBy: v.ledBy, lead: v.lead, aims: v.aims,
+    leadersOnly: v.leadersOnly, adultsOnly: v.adultsOnly && !v.leadersOnly, ...(copiedPlan ?? {}), guestsAllowed: v.guestsAllowed && !v.noAttendance, costGuestCents: v.guestsAllowed ? cents(v.costGuest) : 0, noAttendance: v.noAttendance, riskTier: v.riskTier, signupsOpen: v.signupsOpen && !v.noAttendance, areas: v.areas as EventInput['areas'], ledBy: v.ledBy, lead: v.lead, aims: v.aims,
     nights: Number(v.nights) || 0, hikes: Number(v.hikes) || 0, serviceHours: Number(v.serviceHours) || 0,
+    askAgainDays: v.askAgain && v.signupsOpen && !v.noAttendance ? v.askAgainDays : null, remindGoing: v.remindGoing && !v.noAttendance,
+    ...(props.id === undefined && repeat.value ? { repeat: { weeks: repeat.value, until: until.value } } : {}),
   }
+  if (props.id === undefined && repeat.value && (!repeats.value || repeats.value.n < 2)) return (problem.value = 'The last day is before the second one would be. Choose a later last day.')
+  if (repeats.value && repeats.value.n > REPEAT_MAX) return (problem.value = `That would make more than ${REPEAT_MAX} events. Choose an earlier last day.`)
   busy.value = true
   problem.value = ''
   try {
-    const { id } = props.id === undefined ? await api.addEvent(input) : await api.saveEvent(props.id, input)
-    await router.replace(`/events/${id}`)
+    if (props.id === undefined) {
+      const { id, made } = await api.addEvent(input)
+      if (made > 1) toast(`${made} events made.`)
+      await router.replace(made > 1 ? '/calendar' : `/events/${id}`)
+    } else {
+      const { id } = await api.saveEvent(props.id, input, following.value && later.value > 0)
+      if (following.value && later.value > 0) toast(`Changed this one and the ${later.value} after it.`)
+      await router.replace(`/events/${id}`)
+    }
   } catch (e) {
     problem.value = problemText(e)
   }
@@ -139,9 +202,12 @@ async function save() {
 }
 
 async function remove() {
-  if (props.id === undefined || !confirm(`Remove ${f.value.title}, with its answers and attendance?`)) return
+  const all = following.value && later.value > 0
+  if (props.id === undefined || !(await ask(all
+    ? { title: `Remove ${f.value.title} and the ${later.value} after it?`, body: 'Their answers go with them. Any with attendance, payments or forms on record is cancelled and kept.', yes: `Remove ${later.value + 1}`, danger: true }
+    : { title: `Remove ${f.value.title}?`, body: 'Its answers and attendance go with it.', yes: 'Remove', danger: true }))) return
   try {
-    await api.removeEvent(props.id)
+    await api.removeEvent(props.id, all)
     await router.replace('/calendar')
   } catch (e) {
     problem.value = problemText(e)
@@ -150,105 +216,143 @@ async function remove() {
 </script>
 
 <template>
-  <p><RouterLink :to="id === undefined ? '/calendar' : `/events/${id}`">← {{ id === undefined ? 'Calendar' : 'Event' }}</RouterLink></p>
+  <RouterLink :to="id === undefined ? '/calendar' : `/events/${id}`" class="ui-back">← {{ id === undefined ? 'Calendar' : 'Event' }}</RouterLink>
   <form class="form" @submit.prevent="save">
-    <h1>{{ id === undefined ? `Add event${session.inSection}` : 'Edit event' }}</h1>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <UiPageHeading :title="id === undefined ? `Add event${session.inSection}` : 'Edit event'" />
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
     <div class="row">
-      <label class="grow">Title<input v-model="f.title" required maxlength="120" /></label>
-      <label>Type
-        <select v-model="f.kind" required>
+      <UiInput v-model="f.title" required maxlength="120" label="Title" />
+      <UiField v-slot="fl" label="Type"><select :id="fl.id" class="ui-input" v-model="f.kind" required>
           <option v-if="f.kind && !EVENT_KINDS.includes(f.kind as (typeof EVENT_KINDS)[number])" :value="f.kind">{{ f.kind }}</option>
           <option v-for="k in EVENT_KINDS" :key="k" :value="k">{{ k }}</option>
-        </select>
-      </label>
+        </select></UiField>
     </div>
     <div class="row">
-      <label>{{ f.manyDays ? 'First day' : 'Date' }}<input v-model="f.day" type="date" required /></label>
-      <label v-if="!f.allDay">Starts<input v-model="f.startTime" type="time" required @input="touched.start = true" /></label>
-      <label v-if="f.manyDays">Last day<input v-model="f.endDay" type="date" :min="f.day" required @input="touched.end = true" /></label>
-      <label v-if="!f.allDay">Ends<input v-model="f.endTime" type="time" :required="f.manyDays" @input="touched.end = true" /></label>
+      <UiInput v-model="f.day" type="date" required @input="moved = true" :label="`${f.manyDays ? 'First day' : 'Date'}`" />
+      <UiInput v-if="!f.allDay" v-model="f.startTime" type="time" required @input="touched.start = true" label="Starts" />
+      <UiInput v-if="f.manyDays" v-model="f.endDay" type="date" :min="f.day" required @input="touched.end = true" label="Last day" />
+      <UiInput v-if="!f.allDay" v-model="f.endTime" type="time" :required="f.manyDays" @input="touched.end = true" label="Ends" />
     </div>
     <div class="row">
-      <label class="check"><input v-model="f.manyDays" type="checkbox" @change="touched.end = true; spread()" /> More than one day</label>
-      <label class="check"><input v-model="f.allDay" type="checkbox" @change="touched.end = true" /> All day</label>
+      <label class="ui-check"><input v-model="f.manyDays" type="checkbox" @change="touched.end = true; spread()" /><span>More than one day</span></label>
+      <label class="ui-check"><input v-model="f.allDay" type="checkbox" @change="touched.end = true" /><span>All day</span></label>
       <span v-if="length" class="quiet small">{{ length }}</span>
     </div>
+    <div v-if="id === undefined && !f.manyDays" class="repeat">
+      <div class="ui-field"><span class="repeat-label">Repeats</span><UiSegmented v-model="repeat" label="Repeats" :options="REPEATS" /></div>
+      <template v-if="repeat">
+        <UiInput v-model="until" type="date" :min="f.day" required label="Last day" />
+        <span v-if="repeats" class="quiet small" role="status">{{ repeats.n > REPEAT_MAX ? `More than ${REPEAT_MAX}: choose an earlier last day` : `${repeats.n} events, the last on ${repeats.last}` }}</span>
+      </template>
+    </div>
     <div class="row">
-      <label class="grow">Where<input v-model="f.location" maxlength="200" /></label>
-      <label>Status
-        <select v-model="f.status">
+      <UiInput v-model="f.location" maxlength="200" label="Where" :required="false" />
+      <UiField v-slot="fl" label="Status"><select :id="fl.id" class="ui-input" v-model="f.status">
           <option value="scheduled">On</option>
           <option value="tentative">Tentative</option>
           <option value="cancelled">Cancelled</option>
-        </select>
-      </label>
+        </select></UiField>
     </div>
     <div class="row">
-      <label v-if="!f.leadersOnly">Cost ($)<input v-model="f.costYouth" type="number" min="0" step="0.01" class="short" /></label>
-      <label>{{ f.leadersOnly ? 'Cost ($)' : 'Leaders ($)' }}<input v-model="f.costLeader" type="number" min="0" step="0.01" class="short" /></label>
-      <label v-if="f.guestsAllowed && !f.noAttendance">Each guest ($)<input v-model="f.costGuest" type="number" min="0" step="0.01" class="short" /></label>
+      <UiInput v-if="!f.leadersOnly && !f.adultsOnly" v-model="f.costYouth" type="number" min="0" step="0.01" label="Cost ($)" :required="false" />
+      <UiInput v-model="f.costLeader" type="number" min="0" step="0.01" :label="`${f.leadersOnly || f.adultsOnly ? 'Cost ($)' : 'Leaders ($)'}`" :required="false" />
+      <UiInput v-if="f.guestsAllowed && !f.noAttendance" v-model="f.costGuest" type="number" min="0" step="0.01" label="Each guest ($)" :required="false" />
     </div>
     <div class="row">
-      <label v-if="!f.noAttendance" class="check"><input v-model="f.signupsOpen" type="checkbox" /> {{ f.leadersOnly ? 'Leaders can answer' : 'Families can answer' }}</label>
-      <label v-if="!f.noAttendance" class="check"><input v-model="f.guestsAllowed" type="checkbox" /> Guests can come</label>
-      <label class="check"><input v-model="f.leadersOnly" type="checkbox" /> Leaders only: families and youth do not see it</label>
-      <label class="check"><input v-model="f.noAttendance" type="checkbox" /> A date to remember: nobody attends</label>
+      <UiSelect :model-value="forWhom" label="Who it is for" :options="FOR_WHOM" @update:model-value="setForWhom" />
     </div>
-    <label>Description<textarea v-model="f.description" rows="5" maxlength="10000" /></label>
-    <label>Leader notes<textarea v-model="f.leaderNotes" rows="3" maxlength="10000" /></label>
+    <div class="row">
+      <UiCheck v-if="!f.noAttendance" v-model="f.signupsOpen">{{ f.leadersOnly ? 'Leaders can answer' : f.adultsOnly ? 'Parents and Scouters can answer' : 'Families can answer' }}</UiCheck>
+      <UiCheck v-if="!f.noAttendance" v-model="f.guestsAllowed">Guests can come</UiCheck>
+      <UiCheck v-model="f.noAttendance">A date to remember: nobody attends</UiCheck>
+    </div>
+    <fieldset v-if="!f.noAttendance" class="reminders">
+      <legend>Reminders sent for you</legend>
+      <div v-if="f.signupsOpen" class="remind">
+        <UiCheck v-model="f.askAgain">Ask again those who have not answered</UiCheck>
+        <template v-if="f.askAgain">
+          <select v-model.number="f.askAgainDays" class="ui-input short" aria-label="How long before">
+            <option v-for="d in DAYS_BEFORE" :key="d" :value="d">{{ d === 1 ? 'the day before' : d === 7 ? 'a week before' : d === 14 ? '2 weeks before' : `${d} days before` }}</option>
+          </select>
+          <span class="quiet small" role="status">{{ goes(f.askAgainDays, went.asked) }}</span>
+        </template>
+      </div>
+      <div class="remind">
+        <UiCheck v-model="f.remindGoing">Remind those going, the day before</UiCheck>
+        <span v-if="f.remindGoing" class="quiet small" role="status">{{ goes(1, went.reminded) }}</span>
+      </div>
+      <p v-if="id === undefined && repeat && (f.askAgain || f.remindGoing)" class="quiet small">Each of the repeating events gets its own.</p>
+    </fieldset>
+    <fieldset v-if="!f.noAttendance" class="risk">
+      <legend>How risky is it?</legend>
+      <label v-for="r in RISK_TIERS" :key="r.value" class="check" :data-risk="r.value"><input v-model="f.riskTier" type="radio" name="risk-tier" :value="r.value" /> <span><strong>{{ r.label }}</strong> <span class="quiet">{{ r.means }}</span></span></label>
+      <label class="check"><input v-model="f.riskTier" type="radio" name="risk-tier" value="" /> <span class="quiet">Not said</span></label>
+    </fieldset>
+    <UiTextarea v-model="f.description" :rows="5" maxlength="10000" label="Description" :required="false" />
+    <UiTextarea v-model="f.leaderNotes" :rows="3" maxlength="10000" label="Leader notes" :required="false" />
     <fieldset>
       <legend>Plan</legend>
-      <label>What we want to get out of it<textarea v-model="f.aims" rows="2" maxlength="1000" /></label>
+      <UiTextarea v-model="f.aims" :rows="2" maxlength="1000" label="What we want to get out of it" :required="false" />
       <div class="row">
-        <label>Planned by
-          <select v-model="f.ledBy">
+        <UiField v-slot="fl" label="Planned by"><select :id="fl.id" class="ui-input" v-model="f.ledBy">
             <option value="">Not said</option>
             <option v-for="(label, key) in LED_BY" :key="key" :value="key">{{ label }}</option>
-          </select>
-        </label>
-        <label class="grow">Who took the lead<input v-model="f.lead" maxlength="100" :placeholder="`A ${session.words.group}, or names`" /></label>
+          </select></UiField>
+        <UiInput v-model="f.lead" maxlength="100" :placeholder="`A ${session.words.group}, or names`" label="Who took the lead" :required="false" />
       </div>
       <div class="areas" role="group" aria-label="Program Areas">
         <strong>Program Areas</strong>
-        <label v-for="a in PROGRAM_AREAS" :key="a.id" class="check"><input v-model="f.areas" type="checkbox" :value="a.id" /> {{ a.name }}</label>
+        <label v-for="a in PROGRAM_AREAS" :key="a.id" class="ui-check"><input v-model="f.areas" type="checkbox" :value="a.id" /><span>{{ a.name }}</span></label>
       </div>
     </fieldset>
-    <fieldset v-if="!f.leadersOnly">
+    <fieldset v-if="!f.leadersOnly && !f.adultsOnly">
       <legend>Badge work</legend>
       <div v-for="b in picked" :key="b.id" class="badge-pick">
         <div class="heading">
           <strong>{{ b.name }} <span class="count">{{ count(b) }} of {{ tickable(b).length }}</span></strong>
-          <button type="button" class="link" @click="drop(b)">Remove</button>
+          <UiButton variant="link" @click="drop(b)">Remove</UiButton>
         </div>
-        <label class="check"><input type="checkbox" :checked="count(b) === tickable(b).length" @change="all(b, ($event.target as HTMLInputElement).checked)" /> All of it</label>
+        <label class="ui-check"><input type="checkbox" :checked="count(b) === tickable(b).length" @change="all(b, ($event.target as HTMLInputElement).checked)" /><span>All of it</span></label>
         <ul class="plain-checks">
           <li v-for="r in tickable(b)" :key="r.id">
             <label class="check"><input type="checkbox" :checked="has(r.id)" @change="tick(r.id, ($event.target as HTMLInputElement).checked)" /> <span><strong>{{ r.code }}</strong> {{ plain(r.text) }}</span></label>
           </li>
         </ul>
       </div>
-      <label>Add a badge
-        <select v-model="adding" @change="addBadge(adding)">
+      <UiField v-slot="fl" label="Add a badge"><select :id="fl.id" class="ui-input" v-model="adding" @change="addBadge(adding)">
           <option value="">Choose…</option>
           <optgroup v-for="g in groups" :key="g.label" :label="g.label">
             <option v-for="b in g.badges" :key="b.id" :value="b.id">{{ b.name }}</option>
           </optgroup>
-        </select>
-      </label>
+        </select></UiField>
     </fieldset>
-    <fieldset v-if="!f.leadersOnly">
+    <fieldset v-if="!f.leadersOnly && !f.adultsOnly">
       <legend>Counts for each youth who comes</legend>
       <div class="row">
-        <label>Nights at camp<input v-model.number="f.nights" type="number" min="0" max="60" step="1" class="short" /></label>
-        <label>Hikes<input v-model.number="f.hikes" type="number" min="0" max="20" step="1" class="short" /></label>
-        <label>Service hours<input v-model.number="f.serviceHours" type="number" min="0" max="200" step="0.5" class="short" /></label>
+        <UiInput v-model.number="f.nights" type="number" min="0" max="60" step="1" label="Nights at camp" :required="false" />
+        <UiInput v-model.number="f.hikes" type="number" min="0" max="20" step="1" label="Hikes" :required="false" />
+        <UiInput v-model.number="f.serviceHours" type="number" min="0" max="200" step="0.5" label="Service hours" :required="false" />
       </div>
     </fieldset>
     <p v-if="id !== undefined && !f.noAttendance" class="quiet small">The emergency response plan has its own page: <RouterLink :to="`/events/${id}/plan`">open it</RouterLink> after saving.</p>
+    <UiSegmented v-if="id !== undefined && later" v-model="following" label="What to change" :options="[{ value: false, label: 'Only this one' }, { value: true, label: `This and the ${later} after it` }]" />
     <div class="row">
-      <button type="submit" :disabled="busy">{{ busy ? 'Saving…' : 'Save' }}</button>
-      <button v-if="id !== undefined" type="button" class="link" @click="remove">Remove event</button>
+      <UiButton type="submit" :disabled="busy">{{ busy ? 'Saving…' : following && later ? `Save ${later + 1} events` : 'Save' }}</UiButton>
+      <UiButton v-if="id !== undefined" variant="link" @click="remove">{{ following && later ? `Remove ${later + 1} events` : 'Remove event' }}</UiButton>
     </div>
   </form>
 </template>
+
+<style scoped>
+.repeat { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-4); margin: var(--space-3) 0; }
+.repeat .ui-field { margin: 0; }
+.repeat-label { font-weight: 600; font-size: 0.9rem; }
+.repeat > span { padding-bottom: var(--space-3); }
+.remind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-height: 2.75rem; }
+.remind .ui-input { width: auto; }
+.risk { display: grid; gap: var(--space-1); }
+.risk [data-risk] { border-left: 4px solid var(--line); padding-left: var(--space-2); }
+.risk [data-risk=green] { border-color: var(--ok); }
+.risk [data-risk=yellow] { border-color: #b7791f; }
+.risk [data-risk=red] { border-color: var(--problem); }
+</style>

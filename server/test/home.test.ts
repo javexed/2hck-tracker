@@ -18,6 +18,8 @@ beforeAll(async () => {
   })
   await t.person('all@example.com', 'leader', ['basic', 'badges', 'schedule', 'money', 'messages'])
   await t.person('plain@example.com', 'leader', ['basic'])
+  // Every leader has the leader's permissions whatever is ticked; a committee member has only what is ticked.
+  await t.person('roster@example.com', 'committee', ['basic'])
   await t.person('gc@example.com', 'commissioner')
   await t.person('mum@example.com', 'parent')
   await t.person('other@example.com', 'parent')
@@ -43,6 +45,18 @@ describe('a family\'s home page', () => {
     expect(after.owing).toEqual([{ memberId: kim, firstName: 'Kim', cents: 4000 }])
     expect(after.upcoming[0]).toMatchObject({ title: 'Spring camp', going: ['Kim'] })
     expect((await home('other@example.com')).answers).toEqual([])
+  })
+
+  it('lists a parent\'s own youth for their progress, in name order, and nobody else\'s', async () => {
+    expect((await home('mum@example.com')).children).toEqual([{ memberId: kim, firstName: 'Kim', section: 'Scouts', sectionKey: 'scouts' }])
+    const cub = (await t.db.insertInto('member').values({ first_name: 'Ali', last_name: 'K', kind: 'youth', role: 'scout', section_id: 2 }).returning('id').executeTakeFirstOrThrow()).id
+    const gone = (await t.db.insertInto('member').values({ first_name: 'Bo', last_name: 'K', kind: 'youth', role: 'scout', status: 'withdrawn' }).returning('id').executeTakeFirstOrThrow()).id
+    await t.db.insertInto('member_viewer').values([{ member_id: cub, email: 'mum@example.com' }, { member_id: gone, email: 'mum@example.com' }]).execute()
+    expect((await home('mum@example.com')).children.map((c: { firstName: string; section: string }) => `${c.firstName} ${c.section}`)).toEqual(['Ali Cubs', 'Kim Scouts'])
+    expect((await home('other@example.com')).children).toEqual([])
+    expect((await home('kim@example.com')).children).toEqual([])
+    expect((await t.as('mum@example.com', 'GET', `/api/members/${cub}/progress`)).statusCode).toBe(200)
+    expect((await t.as('other@example.com', 'GET', `/api/members/${cub}/progress`)).statusCode).toBe(404)
   })
 })
 
@@ -77,8 +91,9 @@ describe('the team inbox', () => {
     expect((await home('all@example.com')).team.inbox).toEqual([{ id, subject: 'Can I bring my own tent?', from: 'kim' }])
     expect((await t.as('mum@example.com', 'GET', '/api/threads')).json().map((x: { id: number }) => x.id)).toEqual([id])
     expect((await t.as('other@example.com', 'GET', `/api/threads/${id}`)).statusCode).toBe(404)
-    expect((await t.as('plain@example.com', 'GET', '/api/threads')).json()).toEqual([])
-    expect((await home('plain@example.com')).team.inbox).toBeNull()
+    expect((await home('plain@example.com')).team.inbox).toEqual([{ id, subject: 'Can I bring my own tent?', from: 'kim' }])
+    expect((await t.as('roster@example.com', 'GET', '/api/threads')).json()).toEqual([])
+    expect((await home('roster@example.com')).team.inbox).toBeNull()
   })
   it('an answer from the team shows on the family\'s home page; writing back reopens it', async () => {
     const answered = (await t.as('all@example.com', 'POST', `/api/threads/${id}/replies`, { body: 'Yes, bring it.' })).json()
@@ -98,7 +113,8 @@ describe('a leader\'s home page', () => {
     expect(all.events).toMatchObject([{ title: 'Spring camp', needs: ['Application form not submitted', '1 consent form missing'] }])
     expect(all.owing).toEqual({ people: 1, cents: 4000 })
     expect(all.approve).toBeNull()
-    expect((await home('plain@example.com')).team).toEqual({ review: null, events: null, inbox: null, owing: null, approve: null, group: null })
+    expect((await home('plain@example.com')).team).toEqual(all)
+    expect((await home('roster@example.com')).team).toMatchObject({ review: null, events: null, inbox: null, owing: null })
     await t.db.updateTable('activity_form').set({ status: 'submitted' }).where('event_id', '=', eventId).execute()
     expect((await home('gc@example.com')).team.approve).toMatchObject([{ title: 'Spring camp' }])
   })

@@ -31,7 +31,8 @@ beforeAll(async () => {
   const add = async (first: string) => (await t.db.insertInto('member').values({ first_name: first, last_name: 'A', kind: 'youth', role: 'scout' }).returning('id').executeTakeFirstOrThrow()).id
   ana = await add('Ana'); ben = await add('Ben')
   await t.db.insertInto('member_viewer').values([{ member_id: ana, email: 'mum@example.com' }, { member_id: ben, email: 'mum@example.com' }]).execute()
-  await t.as('mum@example.com', 'PUT', '/api/contact', { sms: 'all', phone: '905 555 0123' })
+  // Texts wait for the morning by default; these tests are not about that, and must pass at any hour.
+  await t.as('mum@example.com', 'PUT', '/api/contact', { sms: 'all', phone: '905 555 0123', quiet: false })
   camp = (await t.db.insertInto('event').values({ title: 'Winter Camp', starts_at: new Date(Date.now() + 14 * 86400_000), signups_open: true }).returning('id').executeTakeFirstOrThrow()).id
   const saved = await t.as('it@example.com', 'PUT', '/api/it/sending', {
     provider: 'amazon', amazon: { accessKeyId: 'TESTKEY0TESTKEY0TEST', secret: 'shh', region: 'ca-central-1', smsFrom: '905 555 0100', smsIn: 'https://sqs.ca-central-1.amazonaws.com/123456789012/texts-in' },
@@ -148,5 +149,26 @@ describe('a place from ScoutsTracker', () => {
     expect(placeOf('~%~Blue Springs')).toBe('Blue Springs')
     expect(placeOf('5 Some Blvd;~%~The School')).toBe('The School (5 Some Blvd)')
     expect(placeOf(' Plain place ')).toBe('Plain place')
+  })
+})
+
+describe('an invitation to an event for adults', () => {
+  it('asks the adult about themself, once, and answers for their own record', async () => {
+    const earth = (await t.db.insertInto('event').values({ title: 'Earth Day', starts_at: new Date(Date.now() + 9 * 86400_000), signups_open: true, adults_only: true }).returning('id').executeTakeFirstOrThrow()).id
+    await t.db.updateTable('sms_ask').set({ state: 'dropped' }).execute()
+    await t.db.updateTable('sending_plan').set({ sms_audience: 'everyone' }).execute()
+    await t.as('mum@example.com', 'PUT', '/api/contact', { sms: 'all', phone: '905 555 0123', quiet: false })
+    const r = await t.as('admin@example.com', 'POST', '/api/messages', { subject: 'Earth Day', body: 'Come and help.', smsText: 'Earth Day needs adults.', urgent: false, inviteEventId: earth, audience: { kind: 'members', memberIds: [ana, ben] } })
+    expect(r.statusCode).toBe(201)
+    await t.app.sending
+    expect(sent.at(-1)).toMatch(/^Earth Day needs adults\.\n\nAre you coming to Earth Day \(.+\)\? Reply YES, NO or MAYBE\.$/)
+    expect(await t.db.selectFrom('sms_ask').select(['self', 'member_id']).where('event_id', '=', earth).execute()).toEqual([{ self: true, member_id: null }])
+    await arrive('Yes')
+    await t.app.sending
+    expect(sent.at(-1)).toBe('Got it: you are going to Earth Day.')
+    const mum = (await t.db.selectFrom('person').select('member_id').where('email', '=', 'mum@example.com').executeTakeFirstOrThrow()).member_id
+    expect(mum).not.toBeNull()
+    expect(await t.db.selectFrom('event_signup').select(['member_id', 'answer']).where('event_id', '=', earth).execute()).toEqual([{ member_id: mum, answer: 'yes' }])
+    expect((await t.db.selectFrom('member').select('kind').where('id', '=', mum!).executeTakeFirstOrThrow()).kind).toBe('parent')
   })
 })

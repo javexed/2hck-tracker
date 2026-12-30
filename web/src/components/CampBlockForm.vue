@@ -4,6 +4,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { CAMP_BLOCK_KINDS, PROGRAM_AREAS, type BadgeDetail, type BadgeSummary, type CampBlockInput } from 'shared'
 import { api, problemText } from '../api'
+import { UiButton, UiField, UiInput, UiNotice, UiTextarea } from '../ui'
 
 const props = defineProps<{ start: CampBlockInput; badgeIds: string[]; days: string[]; suggesting: boolean; busy: boolean; heading: string }>()
 const emit = defineEmits<{ save: [input: CampBlockInput]; cancel: [] }>()
@@ -60,49 +61,45 @@ function save() {
 <template>
   <form class="form camp-form" @submit.prevent="save">
     <strong>{{ heading }}</strong>
-    <div class="segmented" role="radiogroup" aria-label="What kind of thing">
+    <div class="ui-segmented" role="radiogroup" aria-label="What kind of thing">
       <label v-for="(name, key) in CAMP_BLOCK_KINDS" :key="key" :class="{ on: f.kind === key }"><input v-model="f.kind" type="radio" name="camp-kind" :value="key" /> {{ name }}</label>
     </div>
     <div class="row">
-      <label>Day<select v-model.number="f.day"><option v-for="(d, i) in days" :key="i" :value="i">{{ d }}</option></select></label>
-      <label>Starts<input v-model="f.starts" type="time" required /></label>
-      <label>Ends<input v-model="f.ends" type="time" /></label>
+      <UiField v-slot="fl" label="Day"><select :id="fl.id" class="ui-input" v-model.number="f.day"><option v-for="(d, i) in days" :key="i" :value="i">{{ d }}</option></select></UiField>
+      <UiInput v-model="f.starts" type="time" required label="Starts" />
+      <UiInput v-model="f.ends" type="time" label="Ends" :required="false" />
     </div>
-    <label>{{ f.kind === 'meal' ? 'Meal' : 'What' }}<input v-model="f.title" maxlength="120" :placeholder="f.kind === 'meal' ? 'Breakfast' : f.kind === 'activity' ? 'Map and compass hike' : 'Arrive and set up'" /></label>
+    <UiInput v-model="f.title" maxlength="120" :placeholder="f.kind === 'meal' ? 'Breakfast' : f.kind === 'activity' ? 'Map and compass hike' : 'Arrive and set up'" :label="`${f.kind === 'meal' ? 'Meal' : 'What'}`" :required="false" />
     <template v-if="f.kind === 'meal'">
-      <label>Menu<textarea v-model="f.menu" rows="2" maxlength="1000" placeholder="Pancakes, fruit, hot chocolate"></textarea></label>
-      <label>To buy, one thing a line<textarea v-model="f.shopping" rows="4" maxlength="2000" placeholder="Pancake mix, 2 boxes"></textarea></label>
+      <UiTextarea v-model="f.menu" :rows="2" maxlength="1000" placeholder="Pancakes, fruit, hot chocolate" label="Menu" :required="false" />
+      <UiTextarea v-model="f.shopping" :rows="4" maxlength="2000" placeholder="Pancake mix, 2 boxes" label="To buy, one thing a line" :required="false" />
     </template>
-    <label>Who runs it<input v-model="f.lead" maxlength="100" /></label>
-    <label>Notes<textarea v-model="f.notes" rows="2" maxlength="1000"></textarea></label>
+    <UiInput v-model="f.lead" maxlength="100" label="Who runs it" :required="false" />
+    <UiTextarea v-model="f.notes" :rows="2" maxlength="1000" label="Notes" :required="false" />
     <template v-if="f.kind === 'activity'">
-      <label>Program Area
-        <select v-model="f.area"><option value="">None</option><option v-for="a in PROGRAM_AREAS" :key="a.id" :value="a.id">{{ a.name }}</option></select>
-      </label>
+      <UiField v-slot="fl" label="Program Area"><select :id="fl.id" class="ui-input" v-model="f.area"><option value="">None</option><option v-for="a in PROGRAM_AREAS" :key="a.id" :value="a.id">{{ a.name }}</option></select></UiField>
       <fieldset>
         <legend>Badge work</legend>
         <div v-for="b in picked" :key="b.id" class="badge-pick">
-          <div class="heading"><strong>{{ b.name }}</strong><button type="button" class="link" @click="drop(b)">Remove</button></div>
+          <div class="heading"><strong>{{ b.name }}</strong><UiButton variant="link" @click="drop(b)">Remove</UiButton></div>
           <ul class="plain-checks">
             <li v-for="r in tickable(b)" :key="r.id">
               <label class="check"><input type="checkbox" :checked="has(r.id)" @change="tick(r.id, ($event.target as HTMLInputElement).checked)" /> <span><strong>{{ r.code }}</strong> {{ plain(r.text) }}</span></label>
             </li>
           </ul>
         </div>
-        <label>Add a badge
-          <select v-model="adding" @change="addBadge(adding)">
+        <UiField v-slot="fl" label="Add a badge"><select :id="fl.id" class="ui-input" v-model="adding" @change="addBadge(adding)">
             <option value="">Choose…</option>
             <optgroup v-for="g in groups" :key="g.label" :label="g.label">
               <option v-for="b in g.badges" :key="b.id" :value="b.id">{{ b.name }}</option>
             </optgroup>
-          </select>
-        </label>
+          </select></UiField>
       </fieldset>
     </template>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
     <div class="row tight">
-      <button type="submit" :disabled="busy">{{ suggesting ? 'Send the suggestion' : 'Save' }}</button>
-      <button type="button" class="soft" @click="emit('cancel')">Cancel</button>
+      <UiButton type="submit" :disabled="busy">{{ suggesting ? 'Send the suggestion' : 'Save' }}</UiButton>
+      <UiButton variant="soft" @click="emit('cancel')">Cancel</UiButton>
     </div>
   </form>
 </template>

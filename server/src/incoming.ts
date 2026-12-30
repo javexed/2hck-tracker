@@ -1,6 +1,7 @@
 // Texts that come in. A reply of YES, NO or MAYBE answers the question last
 // asked of that phone ("Is Sam coming to …?"); STOP ends texts; anything else
 // goes to the Scouter team's inbox as a message from that person.
+import { adultRecordFor } from './rules.js'
 import type { Kysely, Selectable } from 'kysely'
 import type { Database, EventTable } from './db.js'
 import type { Sealer } from './crypto.js'
@@ -20,7 +21,8 @@ export function answerIn(text: string): { answer: Answer; rest: string } | null 
   return { answer: /^(y|o)/.test(w) ? 'yes' : /^(m|not sure|unsure)/.test(w) ? 'maybe' : 'no', rest: m[2]!.trim() }
 }
 const dayOf = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: TZ, weekday: 'short', month: 'short', day: 'numeric' })
-const question = (first: string, e: { title: string; starts_at: Date }) => `Is ${first} coming to ${e.title} (${dayOf(e.starts_at)})? Reply YES, NO or MAYBE.`
+/** first null: the adult is asked about themself. */
+const question = (first: string | null, e: { title: string; starts_at: Date }) => `${first === null ? 'Are you' : `Is ${first}`} coming to ${e.title} (${dayOf(e.starts_at)})? Reply YES, NO or MAYBE.`
 export const takesAnswers = (e: Pick<Selectable<EventTable>, 'signups_open' | 'no_attendance' | 'status' | 'starts_at' | 'ends_at'>) =>
   e.signups_open && !e.no_attendance && e.status !== 'cancelled' && (e.ends_at ?? e.starts_at) > new Date()
 
@@ -31,10 +33,20 @@ export const takesAnswers = (e: Pick<Selectable<EventTable>, 'signups_open' | 'n
  * the question asked last, and once this invitation is answered the older ones are asked again.
  */
 export async function startAsks(db: Kysely<Database>, email: string, memberIds: number[], event: Selectable<EventTable>, messageId: number): Promise<string> {
-  if (!memberIds.length || !takesAnswers(event)) return ''
+  if (!takesAnswers(event)) return ''
+  const open = db.updateTable('sms_ask').where('email', '=', email).where('state', 'in', ['waiting', 'asked'])
+  // An event for adults asks the adult about themself, once, whoever the message is about.
+  if (event.adults_only) {
+    // Never a youth: an address that is a youth's own sign-in is not asked.
+    if ((await db.selectFrom('person').select('role').where('email', '=', email).executeTakeFirst())?.role === 'youth') return ''
+    await open.set({ state: 'dropped' }).where('event_id', '=', event.id).where('self', '=', true).execute()
+    await open.set({ state: 'waiting' }).execute()
+    await db.insertInto('sms_ask').values({ email, member_id: null, self: true, event_id: event.id, message_id: messageId, state: 'asked', asked_at: new Date() }).execute()
+    return question(null, event)
+  }
+  if (!memberIds.length) return ''
   const members = await db.selectFrom('member').select(['id', 'first_name']).where('id', 'in', memberIds).orderBy('first_name').orderBy('id').execute()
   if (!members.length) return ''
-  const open = db.updateTable('sms_ask').where('email', '=', email).where('state', 'in', ['waiting', 'asked'])
   await open.set({ state: 'dropped' }).where('event_id', '=', event.id).where('member_id', 'in', members.map((m) => m.id)).execute()
   await open.set({ state: 'waiting' }).execute()
   await db.insertInto('sms_ask').values(members.map((m, i) => ({ email, member_id: m.id, event_id: event.id, message_id: messageId, state: i === 0 ? 'asked' as const : 'waiting' as const, asked_at: i === 0 ? new Date() : null }))).execute()
@@ -42,6 +54,7 @@ export async function startAsks(db: Kysely<Database>, email: string, memberIds: 
 }
 
 const SAID: Record<Answer, string> = { yes: 'is going to', no: 'is not going to', maybe: 'is a maybe for' }
+const YOU_SAID: Record<Answer, string> = { yes: 'you are going to', no: 'you are not going to', maybe: 'you are a maybe for' }
 const out = (db: Kysely<Database>, mode: Mode, email: string, body: string) =>
   db.insertInto('wire').values({ status: mode === 'test' ? 'test' : 'queued', direction: 'out', channel: 'sms', email, body }).execute()
 
@@ -52,7 +65,10 @@ export async function answerByText(db: Kysely<Database>, mode: Mode, emails: str
   const ask = await db.selectFrom('sms_ask').selectAll().where('email', 'in', emails).where('state', '=', 'asked').orderBy('asked_at', 'desc').orderBy('id', 'desc').executeTakeFirst()
   if (!ask) return null
   const event = await db.selectFrom('event').selectAll().where('id', '=', ask.event_id).executeTakeFirstOrThrow()
-  const member = await db.selectFrom('member').select(['first_name']).where('id', '=', ask.member_id).executeTakeFirstOrThrow()
+  // A question to an adult about themself: their own record, found or made now that they answer.
+  const memberId = ask.member_id ?? (await adultRecordFor(db, ask.email))
+  const member = await db.selectFrom('member').select(['first_name']).where('id', '=', memberId).executeTakeFirstOrThrow()
+  const did = (a: Answer) => (ask.self ? YOU_SAID[a] : `${member.first_name} ${SAID[a]}`)
   if (!takesAnswers(event)) {
     await db.updateTable('sms_ask').set({ state: 'dropped' }).where('email', '=', ask.email).where('state', 'in', ['waiting', 'asked']).execute()
     await out(db, mode, ask.email, `Sign-ups for ${event.title} are closed. Please ask a Scouter.`)
@@ -60,19 +76,20 @@ export async function answerByText(db: Kysely<Database>, mode: Mode, emails: str
   }
   const person = await db.selectFrom('person').select('name').where('email', '=', ask.email).where('active', '=', true).executeTakeFirst()
   const values = { answer: said.answer, at: new Date(), recorded_by: `${person?.name ?? ask.email} (by text)`, st_status: null, source: 'tracker' as const }
-  await db.insertInto('event_signup').values({ event_id: event.id, member_id: ask.member_id, ...values }).onConflict((oc) => oc.columns(['event_id', 'member_id']).doUpdateSet(values)).execute()
-  await db.updateTable('sms_ask').set({ state: 'answered', answer: said.answer, answered_at: new Date() }).where('id', '=', ask.id).execute()
-  await db.insertInto('audit').values({ person_id: null, action: 'event answer by text', detail: JSON.stringify({ event: event.id, member: ask.member_id, answer: said.answer }) }).execute()
+  await db.insertInto('event_signup').values({ event_id: event.id, member_id: memberId, ...values }).onConflict((oc) => oc.columns(['event_id', 'member_id']).doUpdateSet(values)).execute()
+  await db.updateTable('sms_ask').set({ state: 'answered', answer: said.answer, answered_at: new Date(), member_id: memberId }).where('id', '=', ask.id).execute()
+  await db.insertInto('audit').values({ person_id: null, action: 'event answer by text', detail: JSON.stringify({ event: event.id, member: memberId, answer: said.answer }) }).execute()
   // The next question, if one waits, is asked in the same text: the rest of this invitation first, then older ones still unanswered.
-  const waiting = await db.selectFrom('sms_ask').innerJoin('member', 'member.id', 'sms_ask.member_id').innerJoin('event', 'event.id', 'sms_ask.event_id')
-    .select(['sms_ask.id', 'member.first_name', 'event.title', 'event.starts_at', 'event.ends_at', 'event.signups_open', 'event.no_attendance', 'event.status'])
+  const waiting = await db.selectFrom('sms_ask').leftJoin('member', 'member.id', 'sms_ask.member_id').innerJoin('event', 'event.id', 'sms_ask.event_id')
+    .select(['sms_ask.id', 'sms_ask.self', 'member.first_name', 'event.title', 'event.starts_at', 'event.ends_at', 'event.signups_open', 'event.no_attendance', 'event.status'])
     .where('sms_ask.email', '=', ask.email).where('sms_ask.state', '=', 'waiting').orderBy('sms_ask.created_at', 'desc').orderBy('sms_ask.id').execute()
   const next = waiting.find((w) => takesAnswers(w))
   const closed = waiting.filter((w) => !takesAnswers(w)).map((w) => w.id)
   if (closed.length) await db.updateTable('sms_ask').set({ state: 'dropped' }).where('id', 'in', closed).execute()
   if (next) await db.updateTable('sms_ask').set({ state: 'asked', asked_at: new Date() }).where('id', '=', next.id).execute()
-  await out(db, mode, ask.email, `Got it: ${member.first_name} ${SAID[said.answer]} ${event.title}.${next ? ` ${question(next.first_name, next)}` : ''}`)
-  return { did: `Recorded: ${member.first_name} ${SAID[said.answer]} ${event.title}.${next ? ` Asked about ${next.first_name} next.` : ''}`, rest: said.rest }
+  const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+  await out(db, mode, ask.email, `Got it: ${did(said.answer)} ${event.title}.${next ? ` ${question(next.self ? null : next.first_name, next)}` : ''}`)
+  return { did: `Recorded: ${ask.self ? `${member.first_name} ${SAID[said.answer]}` : did(said.answer)} ${event.title}.${next ? ` Asked about ${next.self ? 'themself' : next.first_name} next.` : ''}`.replace(/^Recorded: (.)/, (_, c: string) => `Recorded: ${cap(c)}`), rest: said.rest }
 }
 
 /** A text for the Scouter team: added to the conversation it answers, or a new one. */

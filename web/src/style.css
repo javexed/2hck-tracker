@@ -249,6 +249,7 @@ body.menu-pinned .bar .name { display: none; }
 .patrol-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 12px; margin: 12px 0 20px; align-items: start; }
 .patrol-card { border: 1px solid var(--line); border-radius: 8px; background: var(--card); padding: 8px; }
 .patrol-card.none { border-style: dashed; background: transparent; }
+.patrol-card.none.waiting { border-style: solid; border-color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, var(--card)); }
 .patrol-card.over { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
 .patrol-card header { display: flex; align-items: center; gap: 8px; }
 .patrol-card .patrol-name { flex: 1; min-width: 0; font-weight: 700; border-color: transparent; padding: 4px 6px; background: transparent; }
@@ -362,9 +363,25 @@ img.logo-wide { width: auto; background: #fff; border-radius: 6px; padding: 2px 
 .event-links { display: flex; flex-wrap: wrap; gap: 16px; margin: 4px 0 12px; }
 .emergency td, .sheet td { vertical-align: top; }
 .emergency td.flag { font-weight: 600; color: var(--problem); }
-.sheet .box { width: 3rem; text-align: center; }
-.sheet .notes { width: 40%; }
-.sheet td { padding-top: 8px; padding-bottom: 8px; }
+.sheet .box { width: 3.5rem; text-align: center; }
+.sheet .answer { width: 6.5rem; }
+.sheet .notes { width: 42%; }
+.sheet th, .sheet td { padding: var(--space-1) var(--space-2); line-height: 1.3; border: 1px solid var(--line); }
+.sheet td.box { vertical-align: middle; }
+.sheet .tick { display: inline-block; width: 1.1em; height: 1.1em; border: 1.5px solid currentColor; border-radius: 2px; vertical-align: middle; }
+.sheet thead { display: table-header-group; }
+.sheet .part, .sheet-group h2 { break-after: avoid; }
+.sheet tr { break-inside: avoid; }
+.sheet-facts { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); margin: var(--space-3) 0; padding: var(--space-2) 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.sheet-facts dt { font-size: var(--text-small); color: var(--quiet); }
+.sheet-facts dd { margin: 0; font-weight: 600; }
+@media print {
+  .sheet th, .sheet td, .sheet-facts { border-color: #000; }
+  .sheet .quiet, .sheet-facts dt { color: #000; }
+  .sheet-page { page: sheet; }
+  .sheet-group h2 { margin-top: var(--space-3); }
+}
+@page sheet { @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; } }
 .scroll-x { overflow-x: auto; }
 .attendance { width: auto; }
 .attendance .mark { text-align: center; }
@@ -487,12 +504,6 @@ details.unreachable ul { margin: 8px 0 0; padding-left: 1.2rem; columns: 2; }
 }
 
 /* IT setup (ItView.vue). */
-.it-card { max-width: 40rem; margin: 16px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-.it-card h2 { margin-top: 0; }
-.it-card .tag.on { border-color: #15803d; color: #15803d; }
-.it-card .try { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); align-items: flex-end; }
-.it-card ul.plain { list-style: none; padding: 0; }
-.it-card ul.plain li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 p.good { color: #15803d; }
 
 /* Sign-in on a member page (MemberAccess.vue). */
@@ -719,6 +730,26 @@ body:has(.studio-button) main { padding-bottom: 6rem; }
 }
 /* Records and gear (RecordsView.vue), sharing out a fundraiser (FeesView.vue). */
 .share-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.15rem 1rem; margin: 0.5rem 0; }
-.share-list label { display: flex; align-items: center; gap: 0.4rem; }
+.share-list label { display: flex; flex-direction: row; align-items: center; gap: 0.4rem; font-weight: 400; }
 .share-list input[type='number'] { width: 4rem; }
 .share-list .amount { margin-left: auto; color: var(--quiet); }
+.offline-bar { background: color-mix(in srgb, var(--warn) 18%, var(--card)); border-bottom: 1px solid var(--warn); padding: var(--space-2) var(--space-4); font-size: 0.9rem; text-align: center; }
+
+/* The preview copy's demo: a strip across the top so it is never taken for the real tracker. */
+.demo-bar { background: var(--accent); color: #fff; text-align: center; font-size: 0.85rem; font-weight: 600; padding: 0.2rem var(--space-3); }
+.demo-bar button { margin-left: var(--space-2); border: 1px solid currentColor; background: transparent; color: inherit; font: inherit; border-radius: 999px; padding: 1px 10px; cursor: pointer; white-space: nowrap; }
+
+/* Paper is white whatever the screen's theme: without this a dark theme prints dark margins and pale text. */
+@media print {
+  :root:not(#_) {
+    color-scheme: light;
+    --bg: #ffffff; --card: #ffffff; --text: #000000; --quiet: #444444; --line: #888888;
+    --accent: #000000; --button: #000000; --button-text: #ffffff; --problem: #000000; --ok: #000000; --warn: #000000;
+  }
+  html, body { background: #fff !important; color: #000; }
+}
+
+/* Home: a card that is one link, with what to do at its end. */
+a.task-card.ask-card { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); color: inherit; text-decoration: none; }
+.ask-card .needs { display: block; font-size: var(--text-small); color: var(--quiet); }
+.ask-card .go { flex: none; font-weight: 600; color: var(--accent); }

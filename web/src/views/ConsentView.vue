@@ -4,6 +4,7 @@ import { CONSENT_STATEMENTS, type ConsentView, type EventDetail } from 'shared'
 import { api, problemText } from '../api'
 import { day, when } from '../lib/dates'
 import { useSession } from '../stores/session'
+import { UiButton, UiInput, UiNotice, UiPageHeading, UiTextarea } from '../ui'
 
 const props = defineProps<{ id: number; memberId: number }>()
 const session = useSession()
@@ -38,30 +39,30 @@ async function sign() {
 </script>
 
 <template>
-  <p><RouterLink :to="`/events/${id}`">← {{ event?.title ?? 'Event' }}</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <RouterLink :to="`/events/${id}`" class="ui-back">← {{ event?.title ?? 'Event' }}</RouterLink>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <template v-if="view && event">
-    <h1>Consent form</h1>
+    <UiPageHeading title="Consent form" />
     <p class="quiet">{{ view.member.firstName }} {{ view.member.lastName }} · {{ event.title }} · {{ when(event.startsAt, event.endsAt, event.allDay) }}<template v-if="event.location"> · {{ event.location }}</template></p>
     <p v-if="view.signed" role="status">Signed {{ day(view.signed.at) }} by {{ view.signed.by }}.</p>
 
     <form v-if="view.may.sign && !done" class="form" @submit.prevent="sign">
-      <label>Medical notes, allergies, medication<textarea v-model="f.medical" rows="4" maxlength="4000" /></label>
+      <UiTextarea v-model="f.medical" :rows="4" maxlength="4000" label="Medical notes, allergies, medication" :required="false" />
       <div class="row">
-        <label class="grow">Emergency contact during the event<input v-model="f.emergencyName" maxlength="200" /></label>
-        <label>Their phone<input v-model="f.emergencyPhone" type="tel" maxlength="60" /></label>
+        <UiInput v-model="f.emergencyName" maxlength="200" label="Emergency contact during the event" :required="false" />
+        <UiInput v-model="f.emergencyPhone" type="tel" maxlength="60" label="Their phone" :required="false" />
       </div>
       <div class="row">
-        <label>{{ view.member.firstName }}'s phone<input v-model="f.youthPhone" type="tel" maxlength="60" /></label>
-        <label class="grow">Address<input v-model="f.address" maxlength="400" /></label>
+        <UiInput v-model="f.youthPhone" type="tel" maxlength="60" :label="`${view.member.firstName}'s phone`" :required="false" />
+        <UiInput v-model="f.address" maxlength="400" label="Address" :required="false" />
       </div>
       <fieldset class="checklist">
-        <label v-for="[key, text] in CONSENT_STATEMENTS" :key="key" class="check"><input v-model="f.agreed" type="checkbox" :value="key" /> {{ text }}</label>
+        <label v-for="[key, text] in CONSENT_STATEMENTS" :key="key" class="ui-check"><input v-model="f.agreed" type="checkbox" :value="key" /><span>{{ text }}</span></label>
       </fieldset>
       <div class="row">
-        <label class="grow">Your name, as your signature<input v-model="f.signerName" required maxlength="200" /></label>
+        <UiInput v-model="f.signerName" required maxlength="200" label="Your name, as your signature" />
       </div>
-      <div class="row"><button type="submit" :disabled="busy">{{ view.signed ? 'Sign again' : 'Sign' }}</button></div>
+      <div class="row"><UiButton type="submit" :disabled="busy">{{ view.signed ? 'Sign again' : 'Sign' }}</UiButton></div>
     </form>
 
     <dl v-else class="facts">

@@ -30,6 +30,21 @@ export async function loadRecords(db: Kysely<Database>, memberId: number) {
   return { marks, awards, tallies }
 }
 
+/** The same records for many members at once, each member's on their own. */
+export async function loadManyRecords(db: Kysely<Database>, memberIds: number[]) {
+  const by = new Map<number, { marks: Mark[]; awards: Award[]; tallies: TallyEntry[] }>(memberIds.map((id) => [id, { marks: [], awards: [], tallies: [] }]))
+  if (!memberIds.length) return by
+  const [marks, awards, tallies] = await Promise.all([
+    db.selectFrom('requirement_mark').select(['member_id', 'requirement_id', 'state', 'at', 'recorded_by', 'notes', 'st_outing_id', 'event_id']).where('member_id', 'in', memberIds).execute(),
+    db.selectFrom('badge_award').select(['member_id', 'badge_id', 'at', 'recorded_by', 'notes', 'presented_on', 'presented_by']).where('member_id', 'in', memberIds).execute(),
+    db.selectFrom('tally_entry').select(['member_id', 'id', 'source', 'st_outing_id', 'event_id', 'requirement_id', 'kind', 'amount', 'at', 'recorded_by', 'notes']).where('member_id', 'in', memberIds).orderBy('at').orderBy('id').execute(),
+  ])
+  for (const m of marks) by.get(m.member_id)!.marks.push(m)
+  for (const a of awards) by.get(a.member_id)!.awards.push(a)
+  for (const t of tallies) by.get(t.member_id)!.tallies.push(t)
+  return by
+}
+
 /** Set replaces the total, add adds to it, in the order they happened. */
 export function tallyTotal(entries: Pick<TallyEntry, 'kind' | 'amount'>[]) {
   let total = 0

@@ -6,6 +6,8 @@ import type { MemberFees } from 'shared'
 import { api, problemText } from '../api'
 import { day, dollars } from '../lib/dates'
 import PaymentForm from './PaymentForm.vue'
+import PayBox from './PayBox.vue'
+import { UiButton, UiNotice, ask } from '../ui'
 
 const props = defineProps<{ memberId: number }>()
 const fees = ref<MemberFees | null>(null)
@@ -26,7 +28,7 @@ const recent = computed(() => { const lines = [...(fees.value?.statement ?? [])]
 const shown = computed(() => !!fees.value && (fees.value.events.length > 0 || fees.value.payments.length > 0 || fees.value.may.record))
 
 async function remove(id: number) {
-  if (!confirm('Remove this payment?')) return
+  if (!(await ask({ title: 'Remove this payment?', yes: 'Remove', danger: true }))) return
   try {
     await api.removePayment(id)
     await load()
@@ -40,9 +42,10 @@ async function remove(id: number) {
   <section v-if="fees && shown" aria-label="Wallet" class="fees">
     <div class="heading">
       <h2>Wallet <span class="count" :class="{ owing: fees.balanceCents > 0 }">{{ fees.balanceCents > 0 ? `${dollars(fees.balanceCents)} owing` : fees.balanceCents < 0 ? `${dollars(-fees.balanceCents)} in credit` : 'paid up' }}</span></h2>
-      <button v-if="fees.may.record && !adding" type="button" @click="adding = true">Add money</button>
+      <UiButton v-if="fees.may.record && !adding" @click="adding = true">Add money</UiButton>
     </div>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
+    <PayBox v-if="fees.balanceCents > 0" :member-id="memberId" @paid="load" />
     <PaymentForm v-if="adding" :member-id="memberId" :events="fees.events.map((e) => ({ id: e.eventId, title: e.title }))"
       @saved="adding = false; load()" @cancel="adding = false" />
     <table v-if="recent.length" class="statement">
@@ -54,11 +57,11 @@ async function remove(id: number) {
           <td class="num">{{ l.cents > 0 ? dollars(l.cents) : '' }}</td>
           <td class="num">{{ l.cents < 0 ? dollars(-l.cents) : '' }}</td>
           <td class="num" :class="{ owing: l.walletCents < 0 }">{{ dollars(l.walletCents) }}</td>
-          <td v-if="fees.may.record"><button v-if="l.paymentId" type="button" class="link" @click="remove(l.paymentId)">Remove</button></td>
+          <td v-if="fees.may.record"><UiButton v-if="l.paymentId" variant="link" @click="remove(l.paymentId)">Remove</UiButton></td>
         </tr>
       </tbody>
     </table>
-    <button v-if="fees.statement.length > SHORT && !all" type="button" class="link" @click="all = true">All {{ fees.statement.length }} lines</button>
+    <UiButton v-if="fees.statement.length > SHORT && !all" variant="link" @click="all = true">All {{ fees.statement.length }} lines</UiButton>
     <RouterLink v-if="fees.payments.length" :to="`/members/${memberId}/receipt`" class="no-print">Receipt</RouterLink>
     <details v-if="fees.events.length" class="resources">
       <summary>By event</summary>

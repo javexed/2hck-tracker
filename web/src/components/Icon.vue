@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The few line icons of the menu, drawn here.
-export type IconName = 'home' | 'members' | 'patrols' | 'badges' | 'calendar' | 'fees' | 'forms' | 'menu' | 'close' | 'pin' | 'messages' | 'contact' | 'inbox' | 'people'
+export type IconName = 'home' | 'members' | 'patrols' | 'badges' | 'calendar' | 'fees' | 'books' | 'checklist' | 'send' | 'reports' | 'papers' | 'incidents' | 'history' | 'overview' | 'planning' | 'inventory' | 'settings' | 'readiness' | 'test' | 'design' | 'team' | 'forms' | 'menu' | 'close' | 'pin' | 'messages' | 'contact' | 'inbox' | 'people'
 defineProps<{ name: IconName }>()
 </script>
 
@@ -24,6 +24,51 @@ defineProps<{ name: IconName }>()
     </template>
     <template v-else-if="name === 'fees'">
       <rect x="3" y="6" width="18" height="12" rx="2" /><circle cx="12" cy="12" r="2.5" /><path d="M6.5 9.5v5M17.5 9.5v5" />
+    </template>
+    <template v-else-if="name === 'books'">
+      <path d="M5 4.5h11.5a2 2 0 0 1 2 2V20H7a2 2 0 0 1-2-2z" /><path d="M5 18a2 2 0 0 1 2-2h11.5" /><path d="M9 8.5h6M9 11.5h4" />
+    </template>
+    <template v-else-if="name === 'send'">
+      <path d="M20.5 3.5 3.5 10.5l6.5 3 3 6.5z" /><path d="m20.5 3.5-10.5 10" />
+    </template>
+    <template v-else-if="name === 'reports'">
+      <path d="M4 20.5h16.5" /><path d="M7 20V12M12 20V5M17 20v-6" />
+    </template>
+    <template v-else-if="name === 'papers'">
+      <path d="M3.5 6.5a1.5 1.5 0 0 1 1.5-1.5h4.5l2 2.5H19a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5z" />
+    </template>
+    <template v-else-if="name === 'incidents'">
+      <path d="M12 4 2.8 19.5h18.4z" /><path d="M12 10v4.5M12 17.2v.1" />
+    </template>
+    <template v-else-if="name === 'history'">
+      <path d="M4 12a8 8 0 1 0 2.5-5.8" /><path d="M4 4.5v4h4M12 8v4.5l3 1.8" />
+    </template>
+    <template v-else-if="name === 'overview'">
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.2" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.2" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.2" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.2" />
+    </template>
+    <template v-else-if="name === 'planning'">
+      <circle cx="12" cy="12" r="8.5" /><path d="m15.5 8.5-2 5-5 2 2-5z" />
+    </template>
+    <template v-else-if="name === 'inventory'">
+      <path d="M3.5 8 12 3.5 20.5 8v8L12 20.5 3.5 16z" /><path d="M3.5 8 12 12.5 20.5 8M12 12.5v8" />
+    </template>
+    <template v-else-if="name === 'settings'">
+      <path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="17" r="2" />
+    </template>
+    <template v-else-if="name === 'readiness'">
+      <path d="M12 3.5 19 6v5.5c0 4.3-2.8 7.4-7 9-4.2-1.6-7-4.7-7-9V6z" /><path d="m9 12 2.2 2.2L15.2 10" />
+    </template>
+    <template v-else-if="name === 'test'">
+      <path d="M9.5 3.5h5M10.5 3.5v6L5 19a1.2 1.2 0 0 0 1 1.8h12a1.2 1.2 0 0 0 1-1.8l-5.5-9.5v-6" /><path d="M8 15h8" />
+    </template>
+    <template v-else-if="name === 'design'">
+      <path d="M4 20.5 15.5 9l-2-2L2 18.5" transform="translate(1.5 0)" /><path d="m15 5.5 2-2 3.5 3.5-2 2z" />
+    </template>
+    <template v-else-if="name === 'team'">
+      <path d="M4 5.5h16v10.5H10.5L6.5 19.5V16H4z" /><path d="M8 9.5h8M8 12.5h5" />
+    </template>
+    <template v-else-if="name === 'checklist'">
+      <path d="m4 6.5 1.5 1.5L8 5.5M4 12.5l1.5 1.5L8 11.5M4 18.5l1.5 1.5L8 17.5" /><path d="M11.5 7h8.5M11.5 13h8.5M11.5 19h8.5" />
     </template>
     <template v-else-if="name === 'forms'">
       <path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M10 12l1.5 1.5L15 10M10 17h5" />

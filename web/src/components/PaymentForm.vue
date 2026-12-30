@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import { METHOD_LABELS, type PaymentMethod } from 'shared'
 import { api, problemText } from '../api'
 import { today, toCents } from '../lib/dates'
+import { UiButton, UiCheck, UiField, UiInput, UiNotice, UiSegmented } from '../ui'
 
 const props = defineProps<{ memberId: number; events: { id: number; title: string }[]; eventId?: number | null; amountCents?: number }>()
 const emit = defineEmits<{ saved: []; cancel: [] }>()
@@ -34,35 +35,28 @@ async function save() {
 
 <template>
   <form class="payment-form" @submit.prevent="save">
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
     <div class="row">
-      <div class="segmented" role="radiogroup" aria-label="Payment or refund">
-        <label :class="{ on: kind === 'payment' }"><input v-model="kind" type="radio" value="payment" />Payment</label>
-        <label :class="{ on: kind === 'refund' }"><input v-model="kind" type="radio" value="refund" />Refund</label>
-      </div>
+      <UiSegmented v-model="kind" label="Payment or refund" :options="[{ value: 'payment', label: 'Payment' }, { value: 'refund', label: 'Refund' }]" />
     </div>
     <div class="row">
-      <label>Amount ($)<input v-model="amount" type="number" min="0.01" step="0.01" class="short" required /></label>
-      <label>How
-        <select v-model="method"><option v-for="(label, key) in METHOD_LABELS" :key="key" :value="key">{{ label }}</option></select>
-      </label>
-      <label>Date<input v-model="onDay" type="date" required /></label>
+      <UiInput v-model="amount" type="number" min="0.01" step="0.01" required label="Amount ($)" />
+      <UiField v-slot="fl" label="How"><select :id="fl.id" class="ui-input" v-model="method"><option v-for="(label, key) in METHOD_LABELS" :key="key" :value="key">{{ label }}</option></select></UiField>
+      <UiInput v-model="onDay" type="date" required label="Date" />
     </div>
     <div v-if="props.eventId === undefined" class="row">
-      <label class="grow">For
-        <select v-model="eventId">
+      <UiField v-slot="fl" label="For"><select :id="fl.id" class="ui-input" v-model="eventId">
           <option v-for="e in events" :key="e.id" :value="e.id">{{ e.title }}</option>
           <option :value="null">The wallet, no event</option>
-        </select>
-      </label>
+        </select></UiField>
     </div>
     <div class="row">
-      <label class="grow">Note<input v-model="notes" maxlength="500" /></label>
-      <label v-if="kind === 'payment'" class="check"><input v-model="deposit" type="checkbox" /> Deposit</label>
+      <UiInput v-model="notes" maxlength="500" label="Note" :required="false" />
+      <UiCheck v-if="kind === 'payment'" v-model="deposit">Deposit</UiCheck>
     </div>
     <div class="row">
-      <button type="submit" :disabled="busy">Save</button>
-      <button type="button" class="link" @click="emit('cancel')">Cancel</button>
+      <UiButton type="submit" :disabled="busy">Save</UiButton>
+      <UiButton variant="link" @click="emit('cancel')">Cancel</UiButton>
     </div>
   </form>
 </template>

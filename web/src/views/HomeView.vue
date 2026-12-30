@@ -2,6 +2,8 @@
 // What to look at now: tasks first, then what is coming up.
 import { UiButton, UiCard, UiEmpty, UiMeter, UiNotice, UiPageHeading, UiTag } from '../ui'
 import { computed, onMounted, reactive, ref } from 'vue'
+import RollNow from '../components/RollNow.vue'
+import FamilyProgress from '../components/FamilyProgress.vue'
 import { PROPOSAL_STATUS, type Answer, type Home, type MemberProgress } from 'shared'
 import { toast } from '../lib/toast'
 import { api, problemText } from '../api'
@@ -103,6 +105,7 @@ function needLine(e: { youth: { firstName: string; need: number }[] }) {
 <template>
   <UiPageHeading :title="`Hello, ${session.me?.name.split(' ')[0] ?? ''}`"><UiButton v-if="session.sendsMessages" to="/messages/new">New message</UiButton></UiPageHeading>
   <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
+  <RollNow v-if="session.me?.role === 'leader' || session.may('schedule')" />
   <template v-if="home">
     <UiEmpty v-if="!toDo" title="Nothing needs you right now." />
     <p v-else class="quiet">You have {{ toDo }} {{ toDo === 1 ? 'thing' : 'things' }} to do.</p>
@@ -134,7 +137,7 @@ function needLine(e: { youth: { firstName: string; need: number }[] }) {
             <span v-if="asked.some((x) => x.youth.length > 1) || session.me?.role !== 'youth'">{{ y.firstName }}</span>
             <AnswerButtons :answer="given[key(e.eventId, y.memberId)] ?? null" :name="y.firstName" :disabled="busy" @pick="answer(e.eventId, y.memberId, $event)" />
             <label v-if="e.guestsAllowed && given[key(e.eventId, y.memberId)] === 'yes'" class="guests">Guests
-              <select :value="guests[key(e.eventId, y.memberId)] ?? 0" :disabled="busy" :aria-label="`Guests coming with ${y.firstName}`" @change="bring(e.eventId, y.memberId, Number(($event.target as HTMLSelectElement).value))"><option v-for="n in 11" :key="n" :value="n - 1">{{ n - 1 }}</option></select>
+              <select class="ui-input" :value="guests[key(e.eventId, y.memberId)] ?? 0" :disabled="busy" :aria-label="`Guests coming with ${y.firstName}`" @change="bring(e.eventId, y.memberId, Number(($event.target as HTMLSelectElement).value))"><option v-for="n in 11" :key="n" :value="n - 1">{{ n - 1 }}</option></select>
               <span v-if="e.costGuestCents" class="quiet small">{{ dollars(e.costGuestCents) }} each</span>
             </label>
           </div>
@@ -155,6 +158,24 @@ function needLine(e: { youth: { firstName: string; need: number }[] }) {
         <p><RouterLink :to="`/members/${mine.memberId}`">All my badges</RouterLink></p>
       </section>
     </template>
+
+    <section v-if="home.adultEvents?.length" class="task" aria-label="For adults: are you coming?">
+      <h2>For adults: are you coming?</h2>
+      <RouterLink v-for="e in home.adultEvents" :key="e.eventId" :to="`/events/${e.eventId}`" class="task-card ask-card">
+        <span><strong>{{ e.title }}</strong><span class="quiet"> · {{ when(e.startsAt, e.endsAt, e.allDay) }}</span></span>
+        <span class="go">Answer</span>
+      </RouterLink>
+    </section>
+    <section v-if="home.sheets?.length" class="task" aria-label="Help needed">
+      <h2>Help needed</h2>
+      <RouterLink v-for="s in home.sheets" :key="s.eventId" :to="`/events/${s.eventId}#sign-up-sheet`" class="task-card ask-card">
+        <span>
+          <strong>{{ s.title }}</strong><span class="quiet"> · {{ day(s.startsAt) }}</span>
+          <span class="needs">{{ s.first.map((x) => `${x.title}: ${x.left} needed`).join(' · ') }}<template v-if="s.open > s.first.length"> · and {{ s.open - s.first.length }} more</template></span>
+        </span>
+        <span class="go">Sign up</span>
+      </RouterLink>
+    </section>
 
     <section v-if="home.proposals.length" class="task" :aria-label="home.proposals[0]!.toDecide ? `Events suggested by ${session.words.youth}s` : 'Events you suggested'">
       <h2>{{ home.proposals[0]!.toDecide ? `Events suggested by ${session.words.youth}s` : 'Events you suggested' }} <span v-if="home.proposals[0]!.toDecide" class="count">{{ home.proposals.length }}</span></h2>
@@ -195,6 +216,8 @@ function needLine(e: { youth: { firstName: string; need: number }[] }) {
         </div>
       </article>
     </section>
+
+    <FamilyProgress v-if="home.children.length" :children="home.children" />
 
     <template v-if="team">
       <section v-if="team.group?.invited.length" class="task" aria-label="Are you coming?">

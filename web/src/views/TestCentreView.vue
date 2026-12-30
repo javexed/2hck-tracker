@@ -3,6 +3,7 @@
 import { computed, onMounted, ref } from 'vue'
 import type { WireItem } from 'shared'
 import { api, problemText } from '../api'
+import { UiButton, UiNotice, UiPageHeading, ask } from '../ui'
 
 const items = ref<WireItem[]>([])
 const problem = ref('')
@@ -47,20 +48,19 @@ async function send(i: WireItem) {
   busy.value = false
 }
 async function clear(all: boolean) {
-  if (!confirm(all ? 'Delete every message and conversation made so far, and empty the test centre? Do this before real sending is switched on.' : 'Empty the test centre? Messages and conversations stay.')) return
+  if (!(await ask(all ? { title: 'Delete every message and conversation made so far?', body: 'The test centre is emptied too. Do this before real sending is switched on.', yes: 'Delete everything', danger: true } : { title: 'Empty the test centre?', body: 'Messages and conversations stay.', yes: 'Empty it' }))) return
   await api.clearTestCentre(all)
   await load()
 }
 </script>
 
 <template>
-  <div class="heading">
-    <h1>Test centre</h1>
-    <span><button v-if="items.length" type="button" class="link" @click="clear(false)">Empty it</button> <button type="button" class="link" @click="clear(true)">Delete all test messages</button></span>
-  </div>
-  <p class="notice">Test mode: nothing leaves the tracker. This is every email and text it would have sent, and you can answer as the person who got it.</p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-  <p v-if="said" class="notice" role="status">{{ said }}</p>
+  <UiPageHeading title="Test centre">
+    <span><UiButton v-if="items.length" variant="link" @click="clear(false)">Empty it</UiButton> <UiButton variant="link" @click="clear(true)">Delete all test messages</UiButton></span>
+  </UiPageHeading>
+  <UiNotice tone="info">Test mode: nothing leaves the tracker. This is every email and text it would have sent, and you can answer as the person who got it.</UiNotice>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
+  <UiNotice v-if="said" tone="info">{{ said }}</UiNotice>
   <input v-if="items.length" v-model="search" type="search" placeholder="Search by name, address or words" aria-label="Search" class="wire-search" />
   <p v-if="!items.length" class="quiet">Nothing yet. Send a message from Messages, or write to the Scouter team as a parent.</p>
 
@@ -81,11 +81,11 @@ async function clear(all: boolean) {
           <span v-if="i.direction === 'in'" class="quiet small">Made-up reply</span>
           <RouterLink v-if="i.messageId" :to="`/messages/${i.messageId}`" class="small">Message</RouterLink>
           <RouterLink v-if="i.threadId" :to="`/inbox/${i.threadId}`" class="small">Conversation</RouterLink>
-          <button v-if="i.direction === 'out' && replyingTo !== i.id" type="button" class="link small" @click="start(i)">Answer as them</button>
+          <UiButton v-if="i.direction === 'out' && replyingTo !== i.id" variant="link" class="small" @click="start(i)">Answer as them</UiButton>
         </div>
         <form v-if="replyingTo === i.id" class="form wire-reply" @submit.prevent="send(i)">
-          <textarea v-model="reply" rows="2" required maxlength="5000" :placeholder="col.sms ? 'Their text back (STOP ends texts)' : 'Their reply'" aria-label="Their reply" />
-          <div class="row tight"><button type="submit" :disabled="busy">Send as them</button><button type="button" class="link" @click="replyingTo = null">Cancel</button></div>
+          <textarea class="ui-input" v-model="reply" rows="2" required maxlength="5000" :placeholder="col.sms ? 'Their text back (STOP ends texts)' : 'Their reply'" aria-label="Their reply" />
+          <div class="row tight"><UiButton type="submit" :disabled="busy">Send as them</UiButton><UiButton variant="link" @click="replyingTo = null">Cancel</UiButton></div>
         </form>
       </article>
     </section>

@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue'
 import type { ThreadDetail } from 'shared'
 import { api, problemText } from '../api'
 import { useSession } from '../stores/session'
+import { UiButton, UiNotice, UiPageHeading, UiTag, UiTextarea } from '../ui'
 
 const props = defineProps<{ id: number }>()
 const session = useSession()
@@ -32,13 +33,13 @@ const at = (iso: string) => new Date(iso).toLocaleString('en-CA', { day: 'numeri
 </script>
 
 <template>
-  <p><RouterLink to="/inbox">← {{ session.sendsMessages ? 'Inbox' : 'Scouter team' }}</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <RouterLink to="/inbox" class="ui-back">← {{ session.answersFamilies ? 'Inbox' : 'Scouter team' }}</RouterLink>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <template v-if="thread">
-    <div class="heading">
-      <h1>{{ thread.subject }} <span v-if="thread.status === 'closed'" class="tag">Closed</span></h1>
-      <button v-if="thread.team && thread.status !== 'closed'" type="button" class="link" :disabled="busy" @click="close">Mark as done</button>
-    </div>
+    <UiPageHeading :title="thread.subject">
+      <UiButton v-if="thread.team && thread.status !== 'closed'" variant="link" :disabled="busy" @click="close">Mark as done</UiButton>
+      <template #tags><UiTag v-if="thread.status === 'closed'">Closed</UiTag></template>
+    </UiPageHeading>
     <ol class="thread">
       <li v-for="(m, i) in thread.messages" :key="i" :class="{ team: m.fromTeam }">
         <div class="quiet small">{{ m.fromTeam ? `${m.author}, Scouter team` : m.author }} · {{ at(m.at) }}</div>
@@ -46,8 +47,8 @@ const at = (iso: string) => new Date(iso).toLocaleString('en-CA', { day: 'numeri
       </li>
     </ol>
     <form class="form" @submit.prevent="reply">
-      <label>{{ thread.team ? 'Answer for the team' : 'Reply' }}<textarea v-model="body" rows="3" required maxlength="10000" /></label>
-      <div class="row"><button type="submit" :disabled="busy">Send</button></div>
+      <UiTextarea v-model="body" :rows="3" required maxlength="10000" :label="`${thread.team ? 'Answer for the team' : 'Reply'}`" />
+      <div class="row"><UiButton type="submit" :disabled="busy">Send</UiButton></div>
     </form>
   </template>
 </template>

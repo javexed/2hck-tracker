@@ -1,12 +1,12 @@
 import type { FastifyPluginAsync } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
-import { FamilyDetailsInput, MemberDetail, MemberInput, MemberSummary, Patrol, PatrolInput, Problem, type Me, type MemberInput as Input, type PrivateDetail } from 'shared'
+import { FamilyDetailsInput, MemberDetail, MemberInput, MemberSummary, Patrol, PatrolBoard, PatrolInput, Problem, type Me, type MemberInput as Input, type PrivateDetail } from 'shared'
 import type { Kysely, Selectable } from 'kysely'
 import type { Database, MemberTable } from '../db.js'
 import type { Sealer } from '../crypto.js'
 import { signInsFollow } from './people.js'
-import { audit, editsRoster, has, inSection, ownMemberIds, sectionOf, seesPrivate, seesRoster, syncStay } from '../rules.js'
+import { arranges, audit, editsRoster, has, inSection, ownMemberIds, sectionOf, seesPrivate, seesRoster, syncStay } from '../rules.js'
 
 const Id = Type.Object({ id: Type.Integer({ minimum: 1 }) })
 const forbidden = { error: 'not allowed' }
@@ -32,6 +32,7 @@ function columns(input: Input) {
     birthdate: input.birthdate,
     joined_on: input.joinedOn,
     left_on: input.leftOn,
+    ...(input.uniformSize !== undefined ? { uniform_size: input.uniformSize.trim() } : {}),
     scouting_since: input.scoutingSince,
     membership_number: input.membershipNumber?.trim() || null,
     photo_consent: input.photoConsent,
@@ -53,7 +54,9 @@ export function rosterRoutes(db: Kysely<Database>, sealer: Sealer): FastifyPlugi
         leftOn: m.left_on,
         scoutingSince: m.scouting_since,
         membershipNumber: m.membership_number,
+        registration: m.registration_seen_on ? { status: m.registration_status ?? '', year: m.registration_year ?? '', renewedNextYear: m.renewed_next_year, seenOn: m.registration_seen_on } : null,
         photoConsent: m.photo_consent,
+        uniformSize: m.uniform_size,
         emails: showPrivate ? emails : emails.filter((e) => !e.private),
         privateDetails: showPrivate ? (m.private_details ? sealer.open<PrivateDetail[]>(m.private_details) : []) : null,
       }
@@ -67,8 +70,24 @@ export function rosterRoutes(db: Kysely<Database>, sealer: Sealer): FastifyPlugi
       db.selectFrom('patrol').select(['id', 'name']).where('section_id', '=', sectionOf(req.me!)).orderBy('name').execute(),
     )
 
+    // The board: names and patrols only, for Scouters who see the roster and for those who arrange patrols.
+    app.get('/api/patrols/board', { schema: { response: { 200: PatrolBoard, 403: Problem } } }, async (req, reply) => {
+      const me = req.me!
+      const may = await arranges(db, me)
+      if (!may && !seesRoster(me)) return reply.code(403).send(forbidden)
+      const section = sectionOf(me)
+      const members = await db.selectFrom('member').select(['id', 'first_name', 'last_name', 'kind', 'patrol_id']).where('status', '=', 'active')
+        .where('kind', 'in', may === 'youth' ? ['youth'] : ['youth', 'leader']).where(inSection(db, section)).orderBy('first_name').orderBy('last_name').execute()
+      return {
+        patrols: await db.selectFrom('patrol').select(['id', 'name']).where('section_id', '=', section).orderBy('name').execute(),
+        members: members.map((m) => ({ id: m.id, firstName: m.first_name, lastName: m.last_name, kind: m.kind, patrolId: m.patrol_id })),
+        may: { edit: !!may, leaders: may !== 'youth' },
+      }
+    })
+
     app.post('/api/patrols', { schema: { body: PatrolInput, response: { 201: Patrol, 403: Problem, 409: Problem } } }, async (req, reply) => {
-      if (!editsRoster(req.me!)) return reply.code(403).send(forbidden)
+      const may = await arranges(db, req.me!)
+      if (!may) return reply.code(403).send(forbidden)
       const name = req.body.name.trim()
       if (await db.selectFrom('patrol').select('id').where('section_id', '=', sectionOf(req.me!)).where('name', '=', name).executeTakeFirst()) return reply.code(409).send({ error: 'a patrol has that name' })
       const patrol = await db.insertInto('patrol').values({ name, section_id: sectionOf(req.me!) }).returning(['id', 'name']).executeTakeFirstOrThrow()
@@ -77,16 +96,18 @@ export function rosterRoutes(db: Kysely<Database>, sealer: Sealer): FastifyPlugi
     })
 
     app.put('/api/patrols/:id', { schema: { params: Id, body: PatrolInput, response: { 200: Patrol, 403: Problem, 404: Problem } } }, async (req, reply) => {
-      if (!editsRoster(req.me!)) return reply.code(403).send(forbidden)
-      const patrol = await db.updateTable('patrol').set({ name: req.body.name.trim() }).where('id', '=', req.params.id).returning(['id', 'name']).executeTakeFirst()
+      const may = await arranges(db, req.me!)
+      if (!may) return reply.code(403).send(forbidden)
+      const patrol = await db.updateTable('patrol').set({ name: req.body.name.trim() }).where('id', '=', req.params.id).where('section_id', '=', sectionOf(req.me!)).returning(['id', 'name']).executeTakeFirst()
       if (!patrol) return reply.code(404).send({ error: 'no such patrol' })
       await audit(db, req.me!, 'patrol renamed', { id: patrol.id, name: patrol.name })
       return patrol
     })
 
     app.delete('/api/patrols/:id', { schema: { params: Id, response: { 204: Type.Null(), 403: Problem, 404: Problem } } }, async (req, reply) => {
-      if (!editsRoster(req.me!)) return reply.code(403).send(forbidden)
-      const gone = await db.deleteFrom('patrol').where('id', '=', req.params.id).returning('name').executeTakeFirst()
+      const may = await arranges(db, req.me!)
+      if (!may) return reply.code(403).send(forbidden)
+      const gone = await db.deleteFrom('patrol').where('id', '=', req.params.id).where('section_id', '=', sectionOf(req.me!)).returning('name').executeTakeFirst()
       if (!gone) return reply.code(404).send({ error: 'no such patrol' })
       await audit(db, req.me!, 'patrol removed', { id: req.params.id, name: gone.name })
       return reply.code(204).send(null)
@@ -95,16 +116,19 @@ export function rosterRoutes(db: Kysely<Database>, sealer: Sealer): FastifyPlugi
     // Moving one member between patrols, without the whole member form.
     const PatrolMember = Type.Object({ id: Type.Integer(), memberId: Type.Integer() })
     app.put('/api/patrols/:id/members/:memberId', { schema: { params: PatrolMember, response: { 204: Type.Null(), 403: Problem, 404: Problem } } }, async (req, reply) => {
-      if (!editsRoster(req.me!)) return reply.code(403).send(forbidden)
-      if (!(await db.selectFrom('patrol').select('id').where('id', '=', req.params.id).executeTakeFirst())) return reply.code(404).send({ error: 'no such patrol' })
-      const moved = await db.updateTable('member').set({ patrol_id: req.params.id }).where('id', '=', req.params.memberId).returning('id').executeTakeFirst()
+      const may = await arranges(db, req.me!)
+      if (!may) return reply.code(403).send(forbidden)
+      // The patrol and the member are both of the section in view.
+      if (!(await db.selectFrom('patrol').select('id').where('id', '=', req.params.id).where('section_id', '=', sectionOf(req.me!)).executeTakeFirst())) return reply.code(404).send({ error: 'no such patrol' })
+      const moved = await db.updateTable('member').set({ patrol_id: req.params.id }).where('id', '=', req.params.memberId).where(inSection(db, sectionOf(req.me!))).$if(may === 'youth', (q) => q.where('kind', '=', 'youth')).returning('id').executeTakeFirst()
       if (!moved) return reply.code(404).send({ error: 'no such member' })
       await audit(db, req.me!, 'patrol changed', { member: req.params.memberId, patrol: req.params.id })
       return reply.code(204).send(null)
     })
     app.delete('/api/members/:id/patrol', { schema: { params: Id, response: { 204: Type.Null(), 403: Problem, 404: Problem } } }, async (req, reply) => {
-      if (!editsRoster(req.me!)) return reply.code(403).send(forbidden)
-      const moved = await db.updateTable('member').set({ patrol_id: null }).where('id', '=', req.params.id).returning('id').executeTakeFirst()
+      const may = await arranges(db, req.me!)
+      if (!may) return reply.code(403).send(forbidden)
+      const moved = await db.updateTable('member').set({ patrol_id: null }).where('id', '=', req.params.id).where(inSection(db, sectionOf(req.me!))).$if(may === 'youth', (q) => q.where('kind', '=', 'youth')).returning('id').executeTakeFirst()
       if (!moved) return reply.code(404).send({ error: 'no such member' })
       await audit(db, req.me!, 'patrol changed', { member: req.params.id, patrol: null })
       return reply.code(204).send(null)
@@ -189,7 +213,7 @@ export function rosterRoutes(db: Kysely<Database>, sealer: Sealer): FastifyPlugi
       const id = req.params.id
       if (!(await isParentOf(me, id))) return reply.code(404).send({ error: 'no such member' })
       const privateDetails = req.body.privateDetails.filter((d) => d.value.trim())
-      await db.updateTable('member').set({ photo_consent: req.body.photoConsent, private_details: sealer.seal(privateDetails), updated_at: new Date() }).where('id', '=', id).execute()
+      await db.updateTable('member').set({ photo_consent: req.body.photoConsent, ...(req.body.uniformSize !== undefined ? { uniform_size: req.body.uniformSize.trim() } : {}), private_details: sealer.seal(privateDetails), updated_at: new Date() }).where('id', '=', id).execute()
       await audit(db, me, 'member changed by family', { member: id })
       return { ...(await detail(id, true))!, familyEdit: true }
     })

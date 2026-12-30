@@ -8,7 +8,7 @@ let ana: number, ben: number, cam: number, camp: number, cancelled: number
 beforeAll(async () => {
   t = await setup('fees')
   await t.person('treasurer@example.com', 'leader', ['basic', 'money'])
-  await t.person('leader@example.com', 'leader', ['basic', 'schedule'])
+  await t.person('leader@example.com', 'committee', ['basic', 'schedule']) // every leader handles money; a committee member without "money" does not
   await t.person('parent@example.com', 'parent')
   const m = await t.db.insertInto('member').values([
     { first_name: 'Ana', last_name: 'A', kind: 'youth', role: 'scout' },

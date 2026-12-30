@@ -13,6 +13,8 @@ beforeAll(async () => {
   t = await setup('proposals')
   await t.person('lead@example.com', 'leader', ['basic', 'schedule'])
   await t.person('helper@example.com', 'leader', ['basic'])
+  // Every leader decides on a suggestion; a committee member given the roster alone neither sees nor decides.
+  await t.person('roster@example.com', 'committee', ['basic'])
   await t.person('kim@example.com', 'youth')
   await t.person('sam@example.com', 'youth')
   await t.person('mum@example.com', 'parent')
@@ -39,18 +41,20 @@ describe('an event suggested by a scout', () => {
     expect((await t.as('mum@example.com', 'GET', `/api/proposals/${id}`)).statusCode).toBe(404)
     expect((await t.as('sam@example.com', 'GET', '/api/proposals')).json()).toEqual([])
     expect((await t.as('kim@example.com', 'GET', `/api/proposals/${id}`)).json()).toMatchObject({ status: 'waiting', mine: true, may: { change: true, decide: false }, requirements: [{ id: 'b1.1', badgeName: 'Paddling' }] })
-    expect((await t.as('helper@example.com', 'GET', `/api/proposals/${id}`)).json().may).toEqual({ change: false, decide: false })
+    expect((await t.as('helper@example.com', 'GET', `/api/proposals/${id}`)).json().may).toEqual({ change: false, decide: true })
+    expect((await t.as('roster@example.com', 'GET', `/api/proposals/${id}`)).statusCode).toBe(404)
     expect((await t.as('lead@example.com', 'GET', `/api/proposals/${id}`)).json().may).toEqual({ change: false, decide: true })
     // It is not on the calendar.
     expect((await t.as('kim@example.com', 'GET', '/api/events')).json()).toEqual([])
     expect(await home('lead@example.com')).toMatchObject([{ id, title: 'Canoe day', by: 'kim', toDecide: true }])
-    expect(await home('helper@example.com')).toEqual([])
+    expect(await home('helper@example.com')).toMatchObject([{ id, title: 'Canoe day', by: 'kim', toDecide: true }])
+    expect(await home('roster@example.com')).toEqual([])
     expect(await home('kim@example.com')).toMatchObject([{ id, status: 'waiting', toDecide: false }])
     expect(await home('mum@example.com')).toEqual([])
   })
 
   it('can be sent back with a note, changed, and then waits again', async () => {
-    expect((await t.as('helper@example.com', 'POST', `/api/proposals/${id}/decision`, { decision: 'return', note: 'x' })).statusCode).toBe(403)
+    expect((await t.as('roster@example.com', 'POST', `/api/proposals/${id}/decision`, { decision: 'return', note: 'x' })).statusCode).toBe(403)
     expect((await t.as('lead@example.com', 'POST', `/api/proposals/${id}/decision`, { decision: 'return', note: ' ' })).statusCode).toBe(400)
     expect((await t.as('lead@example.com', 'POST', `/api/proposals/${id}/decision`, { decision: 'return', note: 'Who has the canoes?' })).statusCode).toBe(200)
     expect(await home('lead@example.com')).toEqual([])

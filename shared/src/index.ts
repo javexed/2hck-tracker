@@ -13,11 +13,28 @@ export const PERMISSIONS = [
   'messages', // send email and texts
   'it', // set up how email and texts are sent
   'tester', // use the role switcher while it is switched on (the build only)
+  'senior', // a leader who is a Senior Scouter: everything a leader has
+  'studio', // ask the Studio for changes to the tracker and publish them to the real one
 ] as const
 /** Permissions that are no use without the roster: ticking one gives "basic" too. */
 export const NEEDS_BASIC: readonly string[] = ['private', 'money', 'schedule', 'badges', 'messages']
 export const withBasic = <T extends string>(permissions: T[]): T[] => (permissions.some((p) => NEEDS_BASIC.includes(p)) && !permissions.includes('basic' as T) ? [...permissions, 'basic' as T] : permissions)
 export type Permission = (typeof PERMISSIONS)[number]
+/**
+ * Leaders come in two levels. A Senior Scouter (the "senior" tick) has all of these; a Scouter has the roster
+ * and whichever of the rest IT setup chooses. Managing sign-ins, IT and testing are ticked for the few who need them.
+ */
+export const LEADER_PERMISSIONS: readonly Permission[] = ['basic', 'private', 'money', 'schedule', 'badges', 'messages']
+/** What IT setup may give a Scouter, and what they have until it says otherwise. */
+export const SCOUTER_CHOICES: readonly Permission[] = ['badges', 'schedule', 'messages', 'private', 'money']
+export const SCOUTER_DEFAULT: readonly Permission[] = ['badges']
+/** A person's permissions as they count: their own ticks, and for a leader what their level has. */
+export const effective = (role: string, permissions: readonly string[], scouter: readonly string[] = SCOUTER_DEFAULT): Permission[] => {
+  const level: readonly string[] = role !== 'leader' ? [] : permissions.includes('senior') ? LEADER_PERMISSIONS : ['basic', ...scouter.filter((p) => (SCOUTER_CHOICES as readonly string[]).includes(p))]
+  return PERMISSIONS.filter((p) => permissions.includes(p) || level.includes(p))
+}
+export const ScouterLevel = Type.Object({ permissions: Type.Array(Type.String()) })
+export type ScouterLevel = Static<typeof ScouterLevel>
 
 export const Role = Type.Union([Type.Literal('leader'), Type.Literal('parent'), Type.Literal('youth'), Type.Literal('commissioner'), Type.Literal('committee')])
 /** The Group Commissioner and the Group Committee: they read and approve activity forms, and see no roster. */
@@ -38,6 +55,8 @@ export const Me = Type.Object({
   name: Type.String(),
   role: Role,
   permissions: Type.Array(Type.String()),
+  /** May name patrols and move people between them: every leader, and the youth Troop Leader. */
+  arrangesPatrols: Type.Optional(Type.Boolean()),
   /** The section being looked at, and those this person may look at (more than one: a switcher is shown). */
   section: Type.Optional(Type.Integer()),
   sections: Type.Optional(Type.Array(Section)),
@@ -47,7 +66,11 @@ export type Me = Static<typeof Me>
 /** Testing only: someone the tracker can be seen as (server/src/viewas.ts). */
 export const Persona = Type.Object({ key: Type.String(), name: Type.String(), group: Type.String() })
 export type Persona = Static<typeof Persona>
-export const Personas = Type.Object({ current: Type.Union([Type.Null(), Type.String()]), realName: Type.String(), personas: Type.Array(Persona) })
+export const Personas = Type.Object({
+  current: Type.Union([Type.Null(), Type.String()]), realName: Type.String(), personas: Type.Array(Persona),
+  /** The section whose people are listed, and those it may be: any, for whoever may use the switcher. */
+  section: Type.Union([Type.Null(), Type.Integer()]), sections: Type.Array(Type.Object({ id: Type.Integer(), name: Type.String() })),
+})
 export type Personas = Static<typeof Personas>
 
 export const Health = Type.Object({ ok: Type.Boolean(), database: Type.Boolean() })
@@ -128,7 +151,11 @@ export const MemberDetail = Type.Intersect([
     leftOn: Day,
     scoutingSince: Day,
     membershipNumber: Type.Union([Type.Null(), Type.String()]),
+    /** What MyScouts said at the last import from it; null when there has been none for this member. */
+    registration: Type.Union([Type.Null(), Type.Object({ status: Type.String(), year: Type.String(), renewedNextYear: Type.Union([Type.Null(), Type.Boolean()]), seenOn: Type.String() })]),
     photoConsent: Type.Boolean(),
+    /** The uniform shirt they wear; empty when not said. */
+    uniformSize: Type.String(),
     emails: Type.Array(MemberEmail),
     /** Null when the signed-in person may not see them. */
     privateDetails: Type.Union([Type.Null(), Type.Array(PrivateDetail)]),
@@ -149,6 +176,8 @@ export const MemberInput = Type.Object({
   scoutingSince: Day,
   membershipNumber: Type.Union([Type.Null(), Type.String({ maxLength: 40 })]),
   photoConsent: Type.Boolean(),
+  /** Left out: unchanged. */
+  uniformSize: Type.Optional(Type.String({ maxLength: 20 })),
   emails: Type.Array(MemberEmail, { maxItems: 10 }),
   /** Left out: unchanged. Only those who may see private details may change them. */
   privateDetails: Type.Optional(Type.Array(PrivateDetail, { maxItems: 30 })),
@@ -158,12 +187,195 @@ export type MemberInput = Static<typeof MemberInput>
 /** What a parent may change for their own youth: contact and health details, and photo consent. */
 export const FamilyDetailsInput = Type.Object({
   photoConsent: Type.Boolean(),
+  uniformSize: Type.Optional(Type.String({ maxLength: 20 })),
   privateDetails: Type.Array(PrivateDetail, { maxItems: 30 }),
 })
 export type FamilyDetailsInput = Static<typeof FamilyDetailsInput>
 
+export const UNIFORM_SIZES = ['Youth S', 'Youth M', 'Youth L', 'Youth XL', 'Adult S', 'Adult M', 'Adult L', 'Adult XL', 'Adult 2XL', 'Adult 3XL'] as const
+/** Who wears which size of uniform shirt, for ordering. */
+export const UniformSizes = Type.Object({
+  sizes: Type.Array(Type.Object({ size: Type.String(), people: Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), kind: Type.String() })) })),
+  /** Active members with no size said. */
+  unknown: Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), kind: Type.String() })),
+})
+export type UniformSizes = Static<typeof UniformSizes>
+
+// The books: money in and out, the budget, receipts and the bank's lines.
+export const BOOK_CATEGORIES = ['Registration', 'Fees from families', 'Fundraising', 'Donations', 'Camps', 'Program supplies', 'Badges', 'Equipment', 'Hall rental', 'Training', 'Bank charges', 'Other'] as const
+const InOut = Type.Union([Type.Literal('in'), Type.Literal('out')])
+const BooksYear = Type.String({ pattern: '^\\d{4}-\\d{4}$' })
+export const LedgerInput = Type.Object({
+  onDay: Type.String({ format: 'date' }), kind: InOut, cents: Type.Integer({ minimum: 1, maximum: 100_000_000 }),
+  category: Type.String({ maxLength: 60 }), description: Type.String({ maxLength: 300 }),
+  eventId: Type.Union([Type.Null(), Type.Integer({ minimum: 1 })]),
+  /** For a Scouter's own spending: whether they have been paid back. Left out: unchanged (a new claim starts unpaid). */
+  settled: Type.Optional(Type.Boolean()),
+})
+export type LedgerInput = Static<typeof LedgerInput>
+export const LedgerEntry = Type.Object({
+  id: Type.Integer(), onDay: Type.String(), kind: InOut, cents: Type.Integer(), category: Type.String(), description: Type.String(),
+  eventId: Type.Union([Type.Null(), Type.Integer()]), eventTitle: Type.String(),
+  /** The receipt's file name; empty when there is none. */
+  receipt: Type.String(),
+  fromBank: Type.Boolean(), reconciled: Type.Boolean(),
+  /** Who spent their own money, when someone did; settled once paid back. */
+  claimedBy: Type.String(), settled: Type.Boolean(), mine: Type.Boolean(), addedBy: Type.String(),
+})
+export type LedgerEntry = Static<typeof LedgerEntry>
+export const BudgetInput = Type.Object({ year: BooksYear, lines: Type.Array(Type.Object({ kind: InOut, category: Type.String({ minLength: 1, maxLength: 60 }), cents: Type.Integer({ minimum: 0, maximum: 1_000_000_000 }) }), { maxItems: 100 }) })
+export type BudgetInput = Static<typeof BudgetInput>
+export const Books = Type.Object({
+  /** The Scouting year shown (1 September to 31 August), and those there is anything for. */
+  year: Type.String(), years: Type.Array(Type.String()),
+  entries: Type.Array(LedgerEntry),
+  /** By category: what was planned and what happened. Empty for someone who only hands in receipts. */
+  categories: Type.Array(Type.Object({ kind: InOut, category: Type.String(), budgetCents: Type.Integer(), actualCents: Type.Integer() })),
+  inCents: Type.Integer(), outCents: Type.Integer(),
+  /** What the wallets say families paid this year: to compare, not added in. */
+  walletsCents: Type.Integer(),
+  /** Receipts handed in and not yet paid back. */
+  owedCents: Type.Integer(),
+  events: Type.Array(Type.Object({ id: Type.Integer(), title: Type.String(), startsAt: Type.String() })),
+  /** read: a receipt's photo can be read for its amount, date and shop. */
+  may: Type.Object({ keep: Type.Boolean(), claim: Type.Boolean(), read: Type.Boolean() }),
+})
+export type Books = Static<typeof Books>
+/** What was read from a receipt's photo: suggestions to check, each empty when it was not clear. */
+export const ReceiptGuess = Type.Object({ cents: Type.Union([Type.Null(), Type.Integer()]), onDay: Type.Union([Type.Null(), Type.String()]), vendor: Type.String() })
+export type ReceiptGuess = Static<typeof ReceiptGuess>
+/** For IT: whether receipts are read. available: the reader is installed beside the tracker. */
+export const ReceiptReading = Type.Object({ available: Type.Boolean(), on: Type.Boolean() })
+export type ReceiptReading = Static<typeof ReceiptReading>
+export const BankPreviewInput = Type.Object({ csv: Type.String({ minLength: 1, maxLength: 2_000_000 }) })
+export const BankLine = Type.Object({
+  ref: Type.String({ maxLength: 40 }), onDay: Type.String({ format: 'date' }), description: Type.String({ maxLength: 200 }), kind: InOut, cents: Type.Integer({ minimum: 1 }),
+  /** known: already brought in. match: the same amount is in the books near that day (matchId). new: not in the books. */
+  status: Type.Union([Type.Literal('known'), Type.Literal('match'), Type.Literal('new')]),
+  matchId: Type.Union([Type.Null(), Type.Integer()]), matchSays: Type.String(),
+  /** A guess from how a line like it was filed before. */
+  category: Type.String({ maxLength: 60 }),
+})
+export type BankLine = Static<typeof BankLine>
+export const BankPreview = Type.Object({ lines: Type.Array(BankLine), skipped: Type.Integer() })
+export type BankPreview = Static<typeof BankPreview>
+export const BankImportInput = Type.Object({
+  lines: Type.Array(Type.Object({
+    ref: Type.String({ minLength: 8, maxLength: 40 }), onDay: Type.String({ format: 'date' }), description: Type.String({ maxLength: 200 }), kind: InOut, cents: Type.Integer({ minimum: 1, maximum: 100_000_000 }),
+    category: Type.String({ maxLength: 60 }),
+    /** An entry already in the books that this line is: it is ticked as seen at the bank, and no new entry is made. */
+    matchId: Type.Union([Type.Null(), Type.Integer({ minimum: 1 })]),
+  }), { maxItems: 2000 }),
+})
+export type BankImportInput = Static<typeof BankImportInput>
+
+// Planning tools: the task board, activity ideas and campfire programmes.
+const DayOrNull = Type.Union([Type.Null(), Type.String({ format: 'date' })])
+const EventRef = Type.Union([Type.Null(), Type.Integer({ minimum: 1 })])
+export const TaskStatus = Type.Union([Type.Literal('todo'), Type.Literal('doing'), Type.Literal('done')])
+export type TaskStatus = Static<typeof TaskStatus>
+export const TASK_STATUS_LABELS: Record<TaskStatus, string> = { todo: 'To do', doing: 'Under way', done: 'Done' }
+export const TaskInput = Type.Object({
+  title: Type.String({ minLength: 1, maxLength: 150 }), notes: Type.String({ maxLength: 2000 }), who: Type.String({ maxLength: 80 }),
+  dueOn: DayOrNull, status: TaskStatus, eventId: EventRef,
+})
+export type TaskInput = Static<typeof TaskInput>
+export const IdeaPlace = Type.Union([Type.Literal('indoor'), Type.Literal('outdoor'), Type.Literal('either')])
+export const IDEA_PLACE_LABELS = { indoor: 'Indoors', outdoor: 'Outdoors', either: 'Either' } as const
+export const IdeaInput = Type.Object({
+  title: Type.String({ minLength: 1, maxLength: 150 }), description: Type.String({ maxLength: 4000 }),
+  /** A program area's id, or empty. */
+  area: Type.String({ maxLength: 20 }),
+  minutes: Type.Union([Type.Null(), Type.Integer({ minimum: 1, maximum: 1440 })]), place: IdeaPlace, materials: Type.String({ maxLength: 1000 }),
+})
+export type IdeaInput = Static<typeof IdeaInput>
+export const CAMPFIRE_KINDS = { opening: 'Opening', song: 'Song', skit: 'Skit', yell: 'Yell or cheer', game: 'Game', story: 'Story', quiet: 'Quiet song', reflection: 'Reflection', closing: 'Closing', other: 'Other' } as const
+export const CampfireItem = Type.Object({
+  kind: Type.Union([Type.Literal('opening'), Type.Literal('song'), Type.Literal('skit'), Type.Literal('yell'), Type.Literal('game'), Type.Literal('story'), Type.Literal('quiet'), Type.Literal('reflection'), Type.Literal('closing'), Type.Literal('other')]),
+  title: Type.String({ maxLength: 150 }), who: Type.String({ maxLength: 80 }),
+  minutes: Type.Union([Type.Null(), Type.Integer({ minimum: 1, maximum: 120 })]), notes: Type.String({ maxLength: 1000 }),
+})
+export type CampfireItem = Static<typeof CampfireItem>
+export const CampfireInput = Type.Object({
+  title: Type.String({ minLength: 1, maxLength: 150 }), eventId: EventRef, heldOn: DayOrNull, notes: Type.String({ maxLength: 2000 }),
+  items: Type.Array(CampfireItem, { maxItems: 60 }),
+})
+export type CampfireInput = Static<typeof CampfireInput>
+export const Planning = Type.Object({
+  tasks: Type.Array(Type.Object({ id: Type.Integer(), title: Type.String(), notes: Type.String(), who: Type.String(), dueOn: Type.Union([Type.Null(), Type.String()]), status: TaskStatus, eventId: Type.Union([Type.Null(), Type.Integer()]), eventTitle: Type.String(), createdBy: Type.String() })),
+  ideas: Type.Array(Type.Object({ id: Type.Integer(), title: Type.String(), description: Type.String(), area: Type.String(), minutes: Type.Union([Type.Null(), Type.Integer()]), place: IdeaPlace, materials: Type.String(), addedBy: Type.String(), starter: Type.Boolean() })),
+  campfires: Type.Array(Type.Object({ id: Type.Integer(), title: Type.String(), eventId: Type.Union([Type.Null(), Type.Integer()]), eventTitle: Type.String(), heldOn: Type.Union([Type.Null(), Type.String()]), notes: Type.String(), items: Type.Array(CampfireItem), createdBy: Type.String() })),
+  /** Events of the section a task or a campfire can be tied to: recent and coming. */
+  events: Type.Array(Type.Object({ id: Type.Integer(), title: Type.String(), startsAt: Type.String() })),
+  /** The section's Scouters, to choose who does a task. */
+  scouters: Type.Array(Type.String()),
+  may: Type.Object({ change: Type.Boolean() }),
+})
+export type Planning = Static<typeof Planning>
+
+// The change log: who did what, when.
+export const ChangeLog = Type.Object({
+  entries: Type.Array(Type.Object({ id: Type.Integer(), at: Type.String(), who: Type.String(), action: Type.String(), about: Type.String(), detail: Type.String() })),
+  more: Type.Boolean(),
+})
+export type ChangeLog = Static<typeof ChangeLog>
+
+// Years-of-service pins.
+export const ServicePins = Type.Object({
+  people: Type.Array(Type.Object({
+    memberId: Type.Integer(), name: Type.String(), kind: Type.String(),
+    /** The day their Scouting began, as far as the tracker knows; null when it does not. */
+    since: Type.Union([Type.Null(), Type.String()]),
+    /** Whole years since then. */
+    years: Type.Integer(),
+    /** The highest pin recorded as given, and when; 0 when none. */
+    given: Type.Integer(), givenOn: Type.Union([Type.Null(), Type.String()]),
+  })),
+  may: Type.Object({ give: Type.Boolean() }),
+})
+export type ServicePins = Static<typeof ServicePins>
+export const ServicePinInput = Type.Object({ memberId: Type.Integer({ minimum: 1 }), years: Type.Integer({ minimum: 0, maximum: 80 }) })
+export type ServicePinInput = Static<typeof ServicePinInput>
+
+// The waiting list.
+export const WaitlistStatus = Type.Union([Type.Literal('waiting'), Type.Literal('offered'), Type.Literal('joined')])
+export const WAITLIST_STATUS_LABELS = { waiting: 'Waiting', offered: 'Place offered', joined: 'Joined' } as const
+export const WaitlistInput = Type.Object({
+  firstName: Type.String({ minLength: 1, maxLength: 80 }), lastName: Type.String({ maxLength: 80 }),
+  birthdate: Type.Union([Type.Null(), Type.String({ format: 'date' })]),
+  askedOn: Type.String({ format: 'date' }),
+  /** How to reach the family. Left out by someone who may not see it: unchanged. */
+  contact: Type.Optional(Type.Object({ name: Type.String({ maxLength: 120 }), email: Type.String({ maxLength: 200 }), phone: Type.String({ maxLength: 40 }) })),
+  notes: Type.String({ maxLength: 1000 }),
+  status: Type.Union([Type.Literal('waiting'), Type.Literal('offered')]),
+})
+export type WaitlistInput = Static<typeof WaitlistInput>
+export const Waitlist = Type.Object({
+  entries: Type.Array(Type.Object({
+    id: Type.Integer(), firstName: Type.String(), lastName: Type.String(), birthdate: Type.Union([Type.Null(), Type.String()]), askedOn: Type.String(),
+    /** Null for someone who may not see private details. */
+    contact: Type.Union([Type.Null(), Type.Object({ name: Type.String(), email: Type.String(), phone: Type.String() })]),
+    notes: Type.String(), status: WaitlistStatus,
+    /** The member they became, once joined. */
+    memberId: Type.Union([Type.Null(), Type.Integer()]),
+  })),
+  may: Type.Object({ change: Type.Boolean() }),
+})
+export type Waitlist = Static<typeof Waitlist>
+
 // The badge catalogue.
 
+/** Hiding badges from the section's list, or showing them again. */
+/** The patrols board: the section's patrols and who is in each, with names only. */
+export const PatrolBoard = Type.Object({
+  patrols: Type.Array(Type.Object({ id: Type.Integer(), name: Type.String() })),
+  members: Type.Array(Type.Object({ id: Type.Integer(), firstName: Type.String(), lastName: Type.String(), kind: Type.String(), patrolId: Type.Union([Type.Null(), Type.Integer()]) })),
+  /** edit: may arrange. leaders: Scouters may be shown and placed too (not for the youth Troop Leader). */
+  may: Type.Object({ edit: Type.Boolean(), leaders: Type.Boolean() }),
+})
+export type PatrolBoard = Static<typeof PatrolBoard>
+export const BadgesHiddenInput = Type.Object({ ids: Type.Array(Type.String({ pattern: '^[a-z0-9_]{1,80}$' }), { minItems: 1, maxItems: 500 }), hidden: Type.Boolean() })
+export type BadgesHiddenInput = Static<typeof BadgesHiddenInput>
 export const BadgeSummary = Type.Object({
   id: Type.String(),
   name: Type.String(),
@@ -328,6 +540,8 @@ export const EventSummary = Type.Object({
   status: EventStatus,
   /** Only leaders, the commissioner and the committee see it. */
   leadersOnly: Type.Boolean(),
+  /** For adults: parents and Scouters, each answering for themselves. Youth do not see it. */
+  adultsOnly: Type.Boolean(),
   /** The sections whose calendars it is on, the one running it first. */
   sections: Type.Array(Type.Integer()),
   /** Leaders: how many said yes and how many came. Families: null. */
@@ -365,6 +579,13 @@ export const STANDARD_RISKS: EventRisk[] = [
   { risk: 'Water', plan: 'Swimming and boating follow Scouts Canada\'s rules: qualified supervision, PFDs worn in boats, buddies in the water, and abilities checked first.', lead: 'Scouter in charge' },
   { risk: 'Someone who should not be there', plan: 'If it is safe, a Scouter tells the person this is a closed event. If there is any sign of danger the Scouter in charge calls 911 while the others move the youth to a safe place.', lead: 'Scouter in charge' },
 ]
+export const RiskTier = Type.Union([Type.Literal(''), Type.Literal('green'), Type.Literal('yellow'), Type.Literal('red')])
+export type RiskTier = Static<typeof RiskTier>
+export const RISK_TIERS: { value: Exclude<RiskTier, ''>; label: string; means: string }[] = [
+  { value: 'green', label: 'Green', means: 'A usual meeting or a low-risk activity.' },
+  { value: 'yellow', label: 'Yellow', means: 'More risk: water, climbing, tools, fire, travel, or a night away.' },
+  { value: 'red', label: 'Red', means: 'High risk: an expedition, somewhere remote, or hard conditions.' },
+]
 export const EventDetail = Type.Intersect([
   EventSummary,
   Type.Object({
@@ -377,6 +598,12 @@ export const EventDetail = Type.Intersect([
     costGuestCents: Type.Integer(),
     /** A date to remember: nobody answers or attends. */
     noAttendance: Type.Boolean(),
+    /** How risky the Scouter planning it judges it; empty when not said. */
+    riskTier: RiskTier,
+    /** For Scouters: the reminders set for it, and when each went out. */
+    reminders: Type.Union([Type.Null(), Type.Object({ askAgainDays: Type.Union([Type.Null(), Type.Integer()]), remindGoing: Type.Boolean(), askedAgainAt: Type.Union([Type.Null(), Type.String()]), remindedAt: Type.Union([Type.Null(), Type.String()]) })]),
+    /** One of a series that repeats: how many come after this one. */
+    series: Type.Optional(Type.Object({ later: Type.Integer() })),
     firstAiders: Type.String(), hospital: Type.String(), meetingPoint: Type.String(),
     evacuation: Type.String(), emergencyDriver: Type.String(), equipment: Type.String(), risks: Type.Array(EventRisk),
     /** For those who plan events: who of those going holds first aid in date, which the plan prints when no first aiders are named. */
@@ -395,7 +622,7 @@ export const EventDetail = Type.Intersect([
     hikes: Type.Integer(),
     serviceHours: Type.Number(),
     /** What the signed-in person may do here. */
-    may: Type.Object({ edit: Type.Boolean(), attendance: Type.Boolean(), answer: Type.Boolean(), signOff: Type.Boolean(), review: Type.Boolean() }),
+    may: Type.Object({ edit: Type.Boolean(), attendance: Type.Boolean(), door: Type.Boolean(), answer: Type.Boolean(), signOff: Type.Boolean(), review: Type.Boolean() }),
     /** The plan: Program Areas, who led the planning, and what it is for. */
     areas: Type.Array(Type.String()),
     ledBy: Type.String(),
@@ -410,6 +637,8 @@ export const EventDetail = Type.Intersect([
     people: Type.Union([Type.Null(), Type.Array(Type.Object({
       memberId: Type.Integer(), firstName: Type.String(), lastName: Type.String(), kind: MemberKind,
       answer: Type.Union([Type.Null(), Answer]), guests: Type.Integer(), attended: Type.Boolean(),
+      /** When they were signed in and out, when attendance was taken during the event. */
+      arrivedAt: Type.Union([Type.Null(), Type.String()]), leftAt: Type.Union([Type.Null(), Type.String()]),
     }))]),
   }),
 ])
@@ -429,7 +658,13 @@ export const EventPlanInput = Type.Object({
   route: Type.Optional(Type.Union([Type.Null(), PlanRoute])),
 })
 export type EventPlanInput = Static<typeof EventPlanInput>
+/** How a new event repeats: every so many weeks, up to and including a last day (YYYY-MM-DD). */
+export const EventRepeat = Type.Object({ weeks: Type.Union([Type.Literal(1), Type.Literal(2), Type.Literal(4)]), until: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }) })
+export type EventRepeat = Static<typeof EventRepeat>
+export const REPEAT_MAX = 60
 export const EventInput = Type.Object({
+  /** Only when adding: also make the ones that follow. */
+  repeat: Type.Optional(EventRepeat),
   title: Type.String({ minLength: 1, maxLength: 120 }),
   kind: Type.String({ maxLength: 60 }),
   startsAt: Type.String({ format: 'date-time' }),
@@ -442,9 +677,14 @@ export const EventInput = Type.Object({
   costYouthCents: Type.Integer({ minimum: 0, maximum: 1000000 }),
   costLeaderCents: Type.Integer({ minimum: 0, maximum: 1000000 }),
   leadersOnly: Type.Optional(Type.Boolean()),
+  adultsOnly: Type.Optional(Type.Boolean()),
   guestsAllowed: Type.Optional(Type.Boolean()),
   costGuestCents: Type.Optional(Type.Integer({ minimum: 0, maximum: 1000000 })),
   noAttendance: Type.Optional(Type.Boolean()),
+  riskTier: Type.Optional(RiskTier),
+  /** Reminders the tracker sends by itself: ask again those who have not answered, this many days before; remind those going, the day before. */
+  askAgainDays: Type.Optional(Type.Union([Type.Null(), Type.Integer({ minimum: 1, maximum: 14 })])),
+  remindGoing: Type.Optional(Type.Boolean()),
   areas: Type.Optional(Type.Array(ProgramArea, { maxItems: 6 })),
   ledBy: Type.Optional(LedBy),
   lead: Type.Optional(Type.String({ maxLength: 100 })),
@@ -585,6 +825,51 @@ export const USUAL_DUTIES = ['Cooking', 'Clean-up', 'Fire and water']
 
 export const AnswerInput = Type.Object({ answer: Type.Union([Type.Null(), Answer]), guests: Type.Optional(Type.Integer({ minimum: 0, maximum: 10 })) })
 export type AnswerInput = Static<typeof AnswerInput>
+// The sign-up sheet: shifts (time slots) and slots with no time (something to bring, a job) that people sign up for.
+/** Whom a place on a sign-up sheet is for. */
+export const ShiftFor = Type.Union([Type.Literal('anyone'), Type.Literal('youth'), Type.Literal('adults')])
+export type ShiftFor = Static<typeof ShiftFor>
+export const ShiftInput = Type.Object({
+  for: Type.Optional(ShiftFor),
+  /** Left out for a new shift. */
+  id: Type.Optional(Type.Integer({ minimum: 1 })),
+  title: Type.String({ minLength: 1, maxLength: 80 }),
+  /** Both, or neither for a slot with no time. */
+  startsAt: Type.Union([Type.Null(), Type.String({ format: 'date-time' })]), endsAt: Type.Union([Type.Null(), Type.String({ format: 'date-time' })]),
+  /** How many people it needs; 0 when any number will do. */
+  wanted: Type.Integer({ minimum: 0, maximum: 500 }),
+})
+export const ShiftsInput = Type.Object({ hoursCount: Type.Boolean(), shifts: Type.Array(ShiftInput, { maxItems: 60 }) })
+export type ShiftsInput = Static<typeof ShiftsInput>
+export const Shifts = Type.Object({
+  /** Whether a youth who came gets the hours of their shifts as service hours. */
+  hoursCount: Type.Boolean(),
+  shifts: Type.Array(Type.Object({
+    id: Type.Integer(), title: Type.String(), startsAt: Type.Union([Type.Null(), Type.String()]), endsAt: Type.Union([Type.Null(), Type.String()]), wanted: Type.Integer(), taken: Type.Integer(), for: ShiftFor,
+    /** Who is on it: everyone for Scouters who see the roster, a family's own otherwise. */
+    people: Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), note: Type.String() })),
+  })),
+  /** Those the signed-in person signs up: a family's own; for Scouters who see the roster, everyone who could come. */
+  /** memberId 0 is the signed-in adult who has no record of their own yet: one is made when they sign up. */
+  pick: Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), own: Type.Boolean(), youth: Type.Boolean() })),
+  may: Type.Object({ manage: Type.Boolean(), signUp: Type.Boolean() }),
+})
+export type Shifts = Static<typeof Shifts>
+export const ShiftSignupInput = Type.Object({ on: Type.Boolean(), /** A few words with the sign-up ("I can bring two"). Left out: unchanged. */ note: Type.Optional(Type.String({ maxLength: 120 })) })
+
+/** The roll of an event that is on now, for the top of a Scouter's home page. */
+export const RollEvent = Type.Object({
+  eventId: Type.Integer(), title: Type.String(), startsAt: Type.String(), endsAt: Type.Union([Type.Null(), Type.String()]),
+  /** Those who said they are coming first, then everyone else by small group, then the Scouters. */
+  groups: Type.Array(Type.Object({ title: Type.String(), people: Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), here: Type.Boolean(), arrivedAt: Type.Union([Type.Null(), Type.String()]), leftAt: Type.Union([Type.Null(), Type.String()]) })) })),
+})
+export type RollEvent = Static<typeof RollEvent>
+export const RollNow = Type.Object({ events: Type.Array(RollEvent) })
+export type RollNow = Static<typeof RollNow>
+/** here: signed in (or not at all). left, when given: signed out, or back again. */
+/** at: when the tap was made, for one kept on the phone until there was signal again. */
+export const HereInput = Type.Object({ here: Type.Boolean(), left: Type.Optional(Type.Boolean()), at: Type.Optional(Type.String({ format: 'date-time' })) })
+export type HereInput = Static<typeof HereInput>
 export const AttendanceInput = Type.Object({ memberIds: Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 500 }) })
 export type AttendanceInput = Static<typeof AttendanceInput>
 
@@ -640,6 +925,46 @@ export type EventFees = Static<typeof EventFees>
 export const Balance = Type.Object({ memberId: Type.Integer(), firstName: Type.String(), lastName: Type.String(), kind: MemberKind, owedCents: Type.Integer(), paidCents: Type.Integer(), /** No longer a member: listed apart. */ past: Type.Boolean() })
 export type Balance = Static<typeof Balance>
 
+/** How a section takes money, as IT setup sees it. The Square token is never sent back: only whether one is kept. */
+/** What to charge a card so that, after a fee of so many basis points plus fixed cents, the whole amount arrives. */
+export function withCardFee(cents: number, bp: number, fixed: number): number {
+  if (cents <= 0 || (!bp && !fixed)) return cents
+  let charge = Math.round((cents + fixed) / (1 - bp / 10000))
+  while (charge - Math.round((charge * bp) / 10000) - fixed < cents) charge++
+  return charge
+}
+export const PaymentAccount = Type.Object({
+  sectionId: Type.Integer(), section: Type.String(),
+  square: Type.Object({ on: Type.Boolean(), env: Type.Union([Type.Literal('production'), Type.Literal('sandbox')]), hasToken: Type.Boolean(), location: Type.String(), /** The card fee added to what a family pays: a percentage and so many cents. */ feePercent: Type.Number(), feeCents: Type.Integer() }),
+  etransfer: Type.Object({ email: Type.String(), note: Type.String() }),
+})
+export type PaymentAccount = Static<typeof PaymentAccount>
+export const PaymentAccountInput = Type.Object({
+  square: Type.Object({ on: Type.Boolean(), env: Type.Union([Type.Literal('production'), Type.Literal('sandbox')]), /** Empty: keep the one there is. */ token: Type.String({ maxLength: 300 }), location: Type.String({ maxLength: 60 }), feePercent: Type.Optional(Type.Number({ minimum: 0, maximum: 10 })), feeCents: Type.Optional(Type.Integer({ minimum: 0, maximum: 500 })) }),
+  etransfer: Type.Object({ email: Type.String({ maxLength: 200 }), note: Type.String({ maxLength: 300 }) }),
+})
+export type PaymentAccountInput = Static<typeof PaymentAccountInput>
+export const SquareCheck = Type.Object({ ok: Type.Boolean(), message: Type.String(), locations: Type.Array(Type.Object({ id: Type.String(), name: Type.String(), currency: Type.String(), status: Type.String() })) })
+export type SquareCheck = Static<typeof SquareCheck>
+/** The ways a member's balance can be paid now. */
+export const PayWays = Type.Object({
+  owingCents: Type.Integer(), card: Type.Boolean(),
+  /** What a card is charged to pay it all: what is owing plus the card fee. */
+  cardCents: Type.Integer(),
+  /** A card payment already started and not yet seen as paid. */
+  waiting: Type.Union([Type.Null(), Type.Object({ url: Type.String(), cents: Type.Integer(), chargeCents: Type.Integer() })]),
+  etransfer: Type.Union([Type.Null(), Type.Object({
+    email: Type.String(), note: Type.String(), reference: Type.String(),
+    /** The family has said it was sent, and nobody has yet said whether it arrived. */
+    sent: Type.Union([Type.Null(), Type.Object({ id: Type.Integer(), cents: Type.Integer(), on: Type.String() })]),
+  })]),
+  /** Whether this person may say an e-transfer arrived. */
+  mayConfirm: Type.Boolean(),
+})
+/** An e-transfer a family says it sent, waiting for someone who handles money. */
+export const EtransferWaiting = Type.Object({ id: Type.Integer(), memberId: Type.Integer(), name: Type.String(), cents: Type.Integer(), on: Type.String(), saidBy: Type.String(), reference: Type.String() })
+export type EtransferWaiting = Static<typeof EtransferWaiting>
+export type PayWays = Static<typeof PayWays>
 export const PaymentInput = Type.Object({
   memberId: Type.Integer({ minimum: 1 }),
   eventId: Type.Union([Type.Null(), Type.Integer({ minimum: 1 })]),
@@ -676,13 +1001,44 @@ export const EquipmentInput = Type.Object({
   location: Type.String({ maxLength: 120 }), notes: Type.String({ maxLength: 500 }),
 })
 export type EquipmentInput = Static<typeof EquipmentInput>
+/** The testers' checklist: what the person has tried, and for those who manage sign-ins what the others have. */
+const TryDone = Type.Object({ step: Type.String(), note: Type.String(), on: Type.String() })
+export const TryIt = Type.Object({ mine: Type.Array(TryDone), others: Type.Array(Type.Object({ name: Type.String(), steps: Type.Array(TryDone) })) })
+export type TryIt = Static<typeof TryIt>
+const DemoId = Type.Union([Type.Null(), Type.Integer()])
+/** The demo on the preview copy: whether it is on, and the made-up things the checklist points at. */
+export const Demo = Type.Object({ on: Type.Boolean(), mayReset: Type.Boolean(), meeting: DemoId, camp: DemoId, thread: DemoId, proposal: DemoId, youth: DemoId, family: Type.Union([Type.Null(), Type.String()]), sheet: DemoId, adults: DemoId })
+export type Demo = Static<typeof Demo>
+/** The seacan: gear the whole Group shares, and what is out of it now. */
+export const Seacan = Type.Object({
+  items: Type.Array(Type.Object({
+    id: Type.Integer(), name: Type.String(), quantity: Type.Integer(), out: Type.Integer(), condition: EquipmentCondition, location: Type.String(), notes: Type.String(),
+    /** The section it belongs to, and whether the person asking keeps that section's gear. */
+    owner: Type.String(), mine: Type.Boolean(),
+  })),
+  loans: Type.Array(Type.Object({
+    id: Type.Integer(), itemId: Type.Integer(), name: Type.String(), quantity: Type.Integer(), section: Type.String(), purpose: Type.String(),
+    takenBy: Type.String(), takenOn: Type.String(), dueOn: Type.Union([Type.Null(), Type.String()]), overdue: Type.Boolean(),
+    /** Whether the person asking may bring it back: their section took it, or they keep the item. */
+    mine: Type.Boolean(),
+  })),
+  /** The section things are taken out for. */
+  section: Type.String(),
+  /** use: take out and bring back. keep: add, change and remove what is on the list. */
+  may: Type.Object({ use: Type.Boolean(), keep: Type.Boolean() }),
+})
+export type Seacan = Static<typeof Seacan>
+export const SeacanOutInput = Type.Object({ quantity: Type.Integer({ minimum: 1, maximum: 100000 }), purpose: Type.String({ maxLength: 120 }), dueOn: Type.Union([Type.Null(), Type.String({ format: 'date' })]) })
+export type SeacanOutInput = Static<typeof SeacanOutInput>
+export const SeacanInInput = Type.Object({ note: Type.String({ maxLength: 300 }) })
+export type SeacanInInput = Static<typeof SeacanInInput>
 export const Records = Type.Object({
   documents: Type.Array(Type.Object({
     id: Type.Integer(), kind: RecordKind, title: Type.String(), onDay: Type.String(), fileName: Type.String(), type: Type.String(), bytes: Type.Integer(),
     audience: RecordAudience, addedBy: Type.String(),
   })),
-  equipment: Type.Array(Type.Intersect([Type.Object({ id: Type.Integer(), updatedBy: Type.String(), updatedAt: Type.String() }), EquipmentInput])),
-  may: Type.Object({ /** Add and remove papers. */ file: Type.Boolean(), /** See and file papers for the Committee only. */ committee: Type.Boolean(), /** Change the gear list. */ gear: Type.Boolean() }),
+  equipment: Type.Array(Type.Intersect([Type.Object({ id: Type.Integer(), updatedBy: Type.String(), updatedAt: Type.String(), /** Shared with the whole Group. */ inSeacan: Type.Boolean() }), EquipmentInput])),
+  may: Type.Object({ /** Add and remove papers. */ file: Type.Boolean(), /** See and file papers for the Committee only. */ committee: Type.Boolean(), /** Change the gear list. */ gear: Type.Boolean() , /** Put the section's gear in the seacan. */ seacan: Type.Boolean() }),
 })
 export type Records = Static<typeof Records>
 
@@ -869,9 +1225,28 @@ export const SMS_CHOICE_LABELS: Record<SmsChoice, string> = {
   urgent: 'Email, and a text when it is urgent',
   all: 'Email and a text every time',
 }
-export const ContactChoice = Type.Object({ email: Type.String(), sms: SmsChoice, phone: Type.String({ maxLength: 30 }) })
+/** The tracker's own event reminders: by email and (for those who take all texts) by text, by email only, or not at all. */
+export const ReminderChoice = Type.Union([Type.Literal('on'), Type.Literal('email'), Type.Literal('off')])
+export type ReminderChoice = Static<typeof ReminderChoice>
+export const REMINDER_CHOICE_LABELS: Record<ReminderChoice, string> = { on: 'Yes, by email, and by text if I get all messages by text', email: 'Yes, by email only', off: 'No reminders' }
+export const ContactChoice = Type.Object({
+  email: Type.String(), sms: SmsChoice, phone: Type.String({ maxLength: 30 }), reminders: ReminderChoice,
+  /** One email a day in place of one for each message. Urgent messages still come at once. */
+  digest: Type.Boolean(),
+  /** Texts and phone notifications wait for 7 a.m. when sent after 9 p.m. Urgent ones still come at once. */
+  quiet: Type.Boolean(),
+})
 export type ContactChoice = Static<typeof ContactChoice>
-export const ContactChoiceInput = Type.Object({ sms: SmsChoice, phone: Type.String({ maxLength: 30 }) })
+export const ContactChoiceInput = Type.Object({ sms: SmsChoice, phone: Type.String({ maxLength: 30 }), reminders: Type.Optional(ReminderChoice), digest: Type.Optional(Type.Boolean()), quiet: Type.Optional(Type.Boolean()) })
+/** Notifications on this phone or browser. */
+export const PushState = Type.Object({ key: Type.String(), devices: Type.Integer() })
+export type PushState = Static<typeof PushState>
+export const PushSubscribeInput = Type.Object({
+  endpoint: Type.String({ pattern: '^https://', maxLength: 1000 }),
+  keys: Type.Object({ p256dh: Type.String({ maxLength: 200 }), auth: Type.String({ maxLength: 100 }) }),
+  device: Type.Optional(Type.String({ maxLength: 80 })),
+})
+export type PushSubscribeInput = Static<typeof PushSubscribeInput>
 export type ContactChoiceInput = Static<typeof ContactChoiceInput>
 
 export const AudienceKind = Type.Union([
@@ -971,7 +1346,15 @@ export type ReplyInput = Static<typeof ReplyInput>
 // The home page: what this person should look at now.
 
 const HomeEvent = { eventId: Type.Integer(), title: Type.String(), startsAt: Type.String(), endsAt: Type.Union([Type.Null(), Type.String()]), allDay: Type.Boolean(), location: Type.String() }
+/** A sign-up sheet with places still open that the person, or their youth, could take. */
+export const HomeSheet = Type.Object({ eventId: Type.Integer(), title: Type.String(), startsAt: Type.String(), open: Type.Integer(), first: Type.Array(Type.Object({ title: Type.String(), left: Type.Integer() })) })
+export type HomeSheet = Static<typeof HomeSheet>
+/** An event for adults the person has not answered for. */
+export const HomeAdultEvent = Type.Object({ eventId: Type.Integer(), title: Type.String(), startsAt: Type.String(), endsAt: Type.Union([Type.Null(), Type.String()]), allDay: Type.Boolean(), location: Type.String() })
+export type HomeAdultEvent = Static<typeof HomeAdultEvent>
 export const Home = Type.Object({
+  sheets: Type.Optional(Type.Array(HomeSheet)),
+  adultEvents: Type.Optional(Type.Array(HomeAdultEvent)),
   /** Events a family has not answered for, with the youth still to answer. */
   answers: Type.Array(Type.Object({
     ...HomeEvent, costCents: Type.Integer(), guestsAllowed: Type.Boolean(), costGuestCents: Type.Integer(),
@@ -984,6 +1367,8 @@ export const Home = Type.Object({
   /** What a scout says is done, for a parent to confirm. */
   confirm: Type.Array(Type.Object({ memberId: Type.Integer(), firstName: Type.String(), badgeId: Type.String(), badgeName: Type.String(), requirementId: Type.String(), code: Type.String(), text: Type.String(), notes: Type.String() })),
   owing: Type.Array(Type.Object({ memberId: Type.Integer(), firstName: Type.String(), cents: Type.Integer() })),
+  /** A parent's own youth (a Scouter's too), for their progress. Empty for a youth. */
+  children: Type.Array(Type.Object({ memberId: Type.Integer(), firstName: Type.String(), section: Type.String(), sectionKey: Type.String() })),
   /** Events a youth came to and has not said how it went. */
   reviews: Type.Array(Type.Object({ eventId: Type.Integer(), title: Type.String(), startsAt: Type.String(), memberId: Type.Integer(), firstName: Type.String() })),
   /** Conversations with a new answer from the team. */
@@ -1018,7 +1403,7 @@ export type Home = Static<typeof Home>
 // People who can sign in.
 
 export const PERMISSION_LABELS: Record<Permission, string> = {
-  administer: 'Manage people and troop details',
+  administer: 'Manage sign-ins, members and troop details',
   basic: 'See the whole roster',
   private: 'See medical and contact details',
   money: 'Record payments and see balances',
@@ -1027,6 +1412,8 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   messages: 'Send messages and answer families',
   it: 'IT: set up how email and texts are sent',
   tester: 'Testing: use the role switcher, which can see everything while it is on',
+  studio: 'Studio: ask for changes to the tracker and publish them for everyone',
+  senior: 'Senior Scouter',
 }
 export const ROLE_NAMES: Record<Role, string> = { leader: 'Leader', parent: 'Parent', youth: 'Youth', commissioner: 'Group Commissioner', committee: 'Group Committee' }
 export const PersonRow = Type.Object({
@@ -1143,6 +1530,8 @@ export const Inventory = Type.Object({
   })),
   /** Handed out in the last 60 days, newest first: each can be undone. */
   recent: Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), badgeId: Type.String(), badgeName: Type.String(), handedOn: Type.String(), by: Type.String() })),
+  /** Every requirement done and not yet awarded: for each active youth of the section. */
+  ready: Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), badgeId: Type.String(), badgeName: Type.String() })),
   /** Each award waiting to be handed out. */
   waiting: Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), badgeId: Type.String(), badgeName: Type.String(), awardedOn: Type.String(), inStock: Type.Boolean() })),
 })
@@ -1154,6 +1543,13 @@ export const HandOutInput = Type.Object({
   awards: Type.Array(Type.Object({ memberId: Type.Integer({ minimum: 1 }), badgeId: Type.String({ maxLength: 80 }) }), { minItems: 1, maxItems: 500 }),
 })
 export type HandOutInput = Static<typeof HandOutInput>
+
+/** The wall chart: each youth's stage in each Outdoor Adventure Skill, and how many other badges they hold. */
+export const WallChart = Type.Object({
+  skills: Type.Array(Type.String()),
+  youth: Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), group: Type.String(), stages: Type.Array(Type.Integer()), others: Type.Integer() })),
+})
+export type WallChart = Static<typeof WallChart>
 
 // Files attached to an event.
 
@@ -1189,6 +1585,20 @@ export const Qualifications = Type.Object({
   may: Type.Object({ change: Type.Boolean() }),
 })
 export type Qualifications = Static<typeof Qualifications>
+/** Is each active Scouter ready to work with youth: registered, and holding what every Scouter must, in date. */
+export const Readiness = Type.Object({
+  /** What every Scouter must hold (the qualification types marked "required"). */
+  required: Type.Array(Type.Object({ short: Type.String(), name: Type.String() })),
+  people: Type.Array(Type.Object({
+    memberId: Type.Integer(), name: Type.String(),
+    /** What MyScouts said at the last import; null when there has been none for them. */
+    registration: Type.Union([Type.Null(), Type.Object({ status: Type.String(), seenOn: Type.String() })]),
+    /** One for each required qualification, in the order of "required". soon: runs out within 60 days. */
+    items: Type.Array(Type.Object({ state: Type.Union([Type.Literal('ok'), Type.Literal('soon'), Type.Literal('expired'), Type.Literal('missing')]), expiresOn: Type.Union([Type.Null(), Type.String()]) })),
+    ready: Type.Boolean(),
+  })),
+})
+export type Readiness = Static<typeof Readiness>
 export const HeldInput = Type.Object({ expiresOn: Type.Union([Type.Null(), Type.String({ format: 'date' })]), notes: Type.String({ maxLength: 300 }) })
 export type HeldInput = Static<typeof HeldInput>
 
@@ -1196,6 +1606,8 @@ export type HeldInput = Static<typeof HeldInput>
 
 /** A counted requirement over a stretch of dates: volunteer hours, nights at camp… */
 export const TallyReport = Type.Object({
+  /** Adults who came to events between the dates: their hours on shifts, or the event's own number where they were on none. */
+  adults: Type.Optional(Type.Array(Type.Object({ memberId: Type.Integer(), name: Type.String(), events: Type.Integer(), hours: Type.Number() }))),
   /** The counted requirements that have entries, to choose from. */
   kinds: Type.Array(Type.Object({ requirementId: Type.String(), label: Type.String() })),
   requirementId: Type.String(),
@@ -1340,7 +1752,8 @@ export const INCIDENT_KINDS = ['injury', 'illness', 'near_miss', 'behaviour', 'p
 export const INCIDENT_LABELS: Record<(typeof INCIDENT_KINDS)[number], string> = { injury: 'Injury', illness: 'Illness', near_miss: 'Near miss', behaviour: 'Behaviour', property: 'Property or equipment', other: 'Other' }
 const IncidentKind = Type.Union([Type.Literal('injury'), Type.Literal('illness'), Type.Literal('near_miss'), Type.Literal('behaviour'), Type.Literal('property'), Type.Literal('other')])
 export const Incidents = Type.Object({
-  may: Type.Object({ record: Type.Boolean(), review: Type.Boolean() }),
+  /** report: the printable report, for the Group Committee. */
+  may: Type.Object({ record: Type.Boolean(), review: Type.Boolean(), report: Type.Boolean() }),
   incidents: Type.Array(Type.Object({
     id: Type.Integer(), happenedOn: Type.String(), eventId: Type.Union([Type.Null(), Type.Integer()]), eventTitle: Type.String(), kind: IncidentKind, title: Type.String(), what: Type.String(), action: Type.String(),
     reportedBy: Type.String(), createdAt: Type.String(), reviewedAt: Type.Union([Type.Null(), Type.String()]), reviewedBy: Type.String(), reviewNote: Type.String(),
@@ -1354,3 +1767,100 @@ export const IncidentInput = Type.Object({
 export type IncidentInput = Static<typeof IncidentInput>
 export const IncidentReview = Type.Object({ note: Type.String({ maxLength: 5000 }) })
 export type IncidentReview = Static<typeof IncidentReview>
+
+// The IT page's import from ScoutsTracker: the server signs in with what is typed, copies, shows what would change, then loads it.
+
+export const IMPORT_SECTIONS = ['beavers', 'cubs', 'scouts', 'venturers', 'rovers', 'group'] as const
+const ImportSection = Type.Union([Type.Literal('beavers'), Type.Literal('cubs'), Type.Literal('scouts'), Type.Literal('venturers'), Type.Literal('rovers'), Type.Literal('group')])
+export const ImportStart = Type.Object({
+  email: Type.String({ minLength: 3, maxLength: 200 }),
+  password: Type.String({ minLength: 1, maxLength: 200 }),
+  pin: Type.String({ pattern: '^\\d{3,12}$' }),
+  /** The person accepts ScoutsTracker's terms of service; the copy presses Accept for them if it is asked. */
+  acceptTerms: Type.Literal(true),
+  sections: Type.Array(ImportSection, { minItems: 1, maxItems: 6, uniqueItems: true }),
+})
+export type ImportStart = Static<typeof ImportStart>
+export const ImportRetry = Type.Object({ section: ImportSection, pin: Type.String({ pattern: '^\\d{3,12}$' }) })
+export type ImportRetry = Static<typeof ImportRetry>
+const ImportCounts = Type.Array(Type.Object({ section: Type.String(), counts: Type.Array(Type.Object({ what: Type.String(), n: Type.Integer() })) }))
+export const ImportState = Type.Object({
+  /** Off unless the server was built with the browser and ST_IMPORT=on. */
+  enabled: Type.Boolean(),
+  /** idle: nothing under way. copying: reading ScoutsTracker. ready: copied, what would change is shown. loading: writing it. done, failed: the last run's end. */
+  stage: Type.Union([Type.Literal('idle'), Type.Literal('copying'), Type.Literal('ready'), Type.Literal('loading'), Type.Literal('done'), Type.Literal('failed')]),
+  startedBy: Type.String(),
+  startedAt: Type.Union([Type.Null(), Type.String()]),
+  endedAt: Type.Union([Type.Null(), Type.String()]),
+  /** One line saying what is happening now, or how it ended. */
+  now: Type.String(),
+  sections: Type.Array(Type.Object({
+    key: ImportSection,
+    /** waiting, copying, copied; pin: its PIN was refused; no-pin: its login has none; failed; loading, loaded. */
+    status: Type.Union([Type.Literal('waiting'), Type.Literal('copying'), Type.Literal('copied'), Type.Literal('pin'), Type.Literal('no-pin'), Type.Literal('failed'), Type.Literal('loading'), Type.Literal('loaded')]),
+    line: Type.String(),
+  })),
+  /** Whether a section whose PIN was refused can still be tried with another (the sign-in is still in memory). */
+  canRetry: Type.Boolean(),
+  /** What loading would change, by section: shown before anything is written. */
+  preview: Type.Union([Type.Null(), ImportCounts]),
+  /** What loading did. */
+  result: Type.Union([Type.Null(), ImportCounts]),
+  problem: Type.String(),
+})
+export type ImportState = Static<typeof ImportState>
+
+export const ImportsSummary = Type.Object({ scoutsTrackerLoadedAt: Type.Union([Type.Null(), Type.String()]), myScoutsLoadedAt: Type.Union([Type.Null(), Type.String()]), toDecide: Type.Integer() })
+export type ImportsSummary = Static<typeof ImportsSummary>
+
+// IT: the import from MyScouts (Scouts Canada's register).
+export const MyScoutsStart = Type.Object({
+  name: Type.String({ minLength: 1, maxLength: 200 }),
+  password: Type.String({ minLength: 1, maxLength: 200 }),
+  /** check: copy the reports the import reads and show what loading would change. scan: copy every report this sign-in is offered and keep the copy on the server for review; nothing can be loaded from it. */
+  mode: Type.Union([Type.Literal('check'), Type.Literal('scan')]),
+  /** Keep this sign-in (sealed) for the daily update, once MyScouts has accepted it. */
+  keep: Type.Optional(Type.Boolean()),
+})
+export type MyScoutsStart = Static<typeof MyScoutsStart>
+const MyScoutsFound = Type.Object({
+  counts: Type.Array(Type.Object({ what: Type.String(), n: Type.Integer() })),
+  /** People, or courses, a person should look at: nothing is done about them. */
+  lists: Type.Array(Type.Object({ what: Type.String(), names: Type.Array(Type.String()) })),
+})
+export const MyScoutsState = Type.Object({
+  /** Off unless the server was built with the browser and MYSCOUTS_IMPORT=on. */
+  enabled: Type.Boolean(),
+  /** idle: nothing under way. copying: reading MyScouts. ready: copied, what would change is shown. loading: writing it. done, saved (a scan kept for review), failed: the last run's end. */
+  stage: Type.Union([Type.Literal('idle'), Type.Literal('copying'), Type.Literal('ready'), Type.Literal('loading'), Type.Literal('done'), Type.Literal('saved'), Type.Literal('failed')]),
+  mode: Type.Union([Type.Literal('check'), Type.Literal('scan')]),
+  startedBy: Type.String(),
+  startedAt: Type.Union([Type.Null(), Type.String()]),
+  endedAt: Type.Union([Type.Null(), Type.String()]),
+  /** One line saying what is happening now, or how it ended. */
+  now: Type.String(),
+  reports: Type.Array(Type.Object({ name: Type.String(), ok: Type.Boolean(), line: Type.String() })),
+  /** The groups and sections this sign-in can report on, as MyScouts names them. */
+  orgs: Type.Array(Type.String()),
+  preview: Type.Union([Type.Null(), MyScoutsFound]),
+  result: Type.Union([Type.Null(), MyScoutsFound]),
+  problem: Type.String(),
+  /** Differences from the last load that someone has yet to settle. */
+  decisions: Type.Array(Type.Object({ id: Type.Integer(), kind: Type.Union([Type.Literal('tracker_only'), Type.Literal('myscouts_only'), Type.Literal('not_active')]), name: Type.String(), memberId: Type.Union([Type.Null(), Type.Integer()]), section: Type.String(), says: Type.String() })),
+  /** Sign-ins kept for the daily update. The user name is shown only by its first letters; the password never. */
+  saved: Type.Array(Type.Object({
+    id: Type.Integer(), name: Type.String(), savedBy: Type.String(), savedAt: Type.String(),
+    lastRunAt: Type.Union([Type.Null(), Type.String()]),
+    /** Null until its first daily run. */
+    lastOk: Type.Union([Type.Null(), Type.Boolean()]),
+    lastSays: Type.String(),
+    /** MyScouts refused it: not tried again until saved anew. */
+    paused: Type.Boolean(),
+  })),
+  /** Scans kept on the server for review, newest first. */
+  scans: Type.Array(Type.Object({ id: Type.String(), savedAt: Type.String(), by: Type.String(), reports: Type.Integer(), rows: Type.Integer() })),
+})
+export type MyScoutsState = Static<typeof MyScoutsState>
+/** inactive: they have left (tracker_only). add: add them to the tracker (myscouts_only). leave: leave it as it is, and do not ask again. */
+export const MyScoutsDecide = Type.Object({ action: Type.Union([Type.Literal('inactive'), Type.Literal('add'), Type.Literal('leave')]) })
+export type MyScoutsDecide = Static<typeof MyScoutsDecide>

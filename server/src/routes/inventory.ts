@@ -7,6 +7,8 @@ import { sql, type Kysely } from 'kysely'
 import { HandOutInput, Inventory, Problem, StockInput } from 'shared'
 import type { Database } from '../db.js'
 import { audit, membersWithin, signsOff, sectionOf } from '../rules.js'
+import { loadCatalogue, loadManyRecords, progressOf } from '../progress.js'
+import { noonOn } from './signoff.js'
 
 export function inventoryRoutes(db: Kysely<Database>): FastifyPluginAsync {
   return async (fastify) => {
@@ -29,11 +31,21 @@ export function inventoryRoutes(db: Kysely<Database>): FastifyPluginAsync {
         const onHand = s?.on_hand ?? 0, minimum = s?.minimum ?? 0
         return { badgeId: b.id, name: b.name, type: b.type, hasImage: !!b.has_image, onHand, minimum, owed, handedOut: awards.filter((a) => a.badge_id === b.id && a.presented_on).length, toOrder: Math.max(0, owed + minimum - onHand) }
       })
+      // Ready to award: a badge of this section with every requirement done, for an active youth who does not hold it yet.
+      const youth = await db.selectFrom('member').select(['id', 'first_name', 'last_name']).where('section_id', '=', section).where('kind', '=', 'youth').where('status', '=', 'active').orderBy('first_name').orderBy('last_name').execute()
+      const cat = await loadCatalogue(db)
+      const forSection = new Set((await db.selectFrom('badge').select('id').where('retired', '=', false).where(sql<boolean>`${section} = any(sections)`).execute()).map((b) => b.id))
+      const records = await loadManyRecords(db, youth.map((y) => y.id))
+      const ready = youth.flatMap((y) => {
+        const p = progressOf(cat, records.get(y.id)!)
+        return [...cat.badges.values()].filter((b) => forSection.has(b.id) && !p.awards.has(b.id) && p.badgeComplete(b.id)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+          .map((b) => ({ memberId: y.id, name: `${y.first_name} ${y.last_name}`.trim(), badgeId: b.id, badgeName: b.name }))
+      })
       const left = new Map(rows.map((r) => [r.badgeId, r.onHand]))
       const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10)
       const dayOf = (d: string | Date) => (typeof d === 'string' ? d.slice(0, 10) : d.toISOString().slice(0, 10))
       return {
-        badges: rows,
+        badges: rows, ready,
         recent: awards.filter((a) => a.presented_on && dayOf(a.presented_on) >= since && !/ScoutsTracker/.test(a.presented_by))
           .sort((a, b) => dayOf(b.presented_on!).localeCompare(dayOf(a.presented_on!)) || a.last_name.localeCompare(b.last_name))
           .map((a) => ({ memberId: a.member_id, name: `${a.first_name} ${a.last_name}`.trim(), badgeId: a.badge_id, badgeName: rows.find((r) => r.badgeId === a.badge_id)?.name ?? a.badge_id, handedOn: dayOf(a.presented_on!), by: a.presented_by })),
@@ -61,6 +73,19 @@ export function inventoryRoutes(db: Kysely<Database>): FastifyPluginAsync {
     })
 
     // Handing out takes each badge from the box (never below none).
+    // Award many at once, from the "ready to award" list. One already awarded is left as it is.
+    app.post('/api/inventory/award', { schema: { body: HandOutInput, response: { 200: Inventory, 403: Problem } } }, async (req, reply) => {
+      const me = req.me!
+      if (!signsOff(me)) return reply.code(403).send(no)
+      const allowed = new Set(await membersWithin(db, me, [...new Set(req.body.awards.map((a) => a.memberId))]))
+      const known = new Set((await db.selectFrom('badge').select('id').where('id', 'in', req.body.awards.map((a) => a.badgeId)).execute()).map((b) => b.id))
+      const rows = req.body.awards.filter((a) => allowed.has(a.memberId) && known.has(a.badgeId))
+      if (rows.length) await db.insertInto('badge_award').values(rows.map((a) => ({ member_id: a.memberId, badge_id: a.badgeId, at: noonOn(req.body.on), recorded_by: me.name, recorded_by_person: me.id, notes: '', source: 'tracker' as const })))
+        .onConflict((oc) => oc.columns(['member_id', 'badge_id']).doNothing()).execute()
+      await audit(db, me, 'badges awarded', { count: rows.length, on: req.body.on })
+      return inventory(sectionOf(me))
+    })
+
     app.post('/api/inventory/hand-out', { schema: { body: HandOutInput, response: { 200: Inventory, 403: Problem } } }, async (req, reply) => {
       const me = req.me!
       if (!signsOff(me)) return reply.code(403).send(no)

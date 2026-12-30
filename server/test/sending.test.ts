@@ -27,7 +27,8 @@ beforeAll(async () => {
   const m = await t.db.insertInto('member').values({ first_name: 'Ana', last_name: 'A', kind: 'youth', role: 'scout' }).returning('id').executeTakeFirstOrThrow()
   message.audience.memberIds = [m.id]
   await t.db.insertInto('member_viewer').values({ member_id: m.id, email: 'mum@example.com' }).execute()
-  await t.as('mum@example.com', 'PUT', '/api/contact', { sms: 'all', phone: '905 555 0123' })
+  // Texts wait for the morning by default; these tests are not about that, and must pass at any hour.
+  await t.as('mum@example.com', 'PUT', '/api/contact', { sms: 'all', phone: '905 555 0123', quiet: false })
   await t.db.updateTable('sending_plan').set({ email_audience: 'everyone', sms_audience: 'everyone' }).execute()
 })
 afterAll(async () => t?.close())

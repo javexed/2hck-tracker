@@ -6,8 +6,11 @@ import { LED_BY, PROGRAM_AREAS, type SeasonReport } from 'shared'
 import { api, problemText } from '../api'
 import { day, today } from '../lib/dates'
 import { useSession } from '../stores/session'
+import { UiButton, UiNotice, UiPageHeading } from '../ui'
 
 const session = useSession()
+// On the Reports page it is one report among the others, under that page's heading.
+defineProps<{ embedded?: boolean }>()
 
 // The Scouting year: fall from September, winter from January, spring from April, summer in July and August.
 const SEASONS = [['Winter', '01-01', '03-31'], ['Spring', '04-01', '06-30'], ['Summer', '07-01', '08-31'], ['Fall', '09-01', '12-31']] as const
@@ -51,13 +54,13 @@ const print = () => window.print()
 
 <template>
   <div class="heading no-print">
-    <h1>Season report</h1>
+    <UiPageHeading v-if="!embedded" title="Season report" />
     <label class="inline">Season
-      <select v-model.number="picked"><option v-for="(c, i) in choices" :key="c.label" :value="i">{{ c.label }}</option></select>
+      <select class="ui-input" v-model.number="picked"><option v-for="(c, i) in choices" :key="c.label" :value="i">{{ c.label }}</option></select>
     </label>
-    <button type="button" @click="print">Print</button>
+    <UiButton v-if="!embedded" @click="print">Print</UiButton>
   </div>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <article v-if="r" class="season">
     <header>
       <img :src="'/api/logo'" alt="" height="44" />

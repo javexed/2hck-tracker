@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { DELIVERY_LABELS, type MessageDetail } from 'shared'
 import { api, problemText } from '../api'
 import { day } from '../lib/dates'
+import { UiNotice, UiPageHeading, UiTag } from '../ui'
 
 const props = defineProps<{ id: number }>()
 const m = ref<MessageDetail | null>(null)
@@ -33,13 +34,13 @@ const texts = computed(() => m.value?.deliveries.filter((d) => d.channel === 'sm
 </script>
 
 <template>
-  <p><RouterLink to="/messages">← Messages</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <RouterLink to="/messages" class="ui-back">← Messages</RouterLink>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <template v-if="m">
-    <h1>{{ m.subject }} <span v-if="m.urgent" class="tag">Urgent</span></h1>
+    <UiPageHeading :title="m.subject"><template #tags><UiTag v-if="m.urgent">Urgent</UiTag></template></UiPageHeading>
     <p class="quiet">{{ day(m.sentAt) }} · {{ m.audienceLabel }} · {{ m.sentBy }}</p>
-    <p v-if="m.deliveries.some((d) => d.status === 'test')" class="notice">Test mode: nothing left the tracker. <RouterLink to="/test-centre">See each email and text in the Test centre</RouterLink>.</p>
-    <p v-else-if="m.held" class="notice">Not sent: sending was not switched on, or nobody in the group is on the pilot list. This is what would have gone out.</p>
+    <UiNotice v-if="m.deliveries.some((d) => d.status === 'test')" tone="info">Test mode: nothing left the tracker. <RouterLink to="/test-centre">See each email and text in the Test centre</RouterLink>.</UiNotice>
+    <UiNotice v-else-if="m.held" tone="info">Not sent: sending was not switched on, or nobody in the group is on the pilot list. This is what would have gone out.</UiNotice>
     <div v-else class="outcome" role="status">
       <strong v-if="outcome.sent" class="went">✓ Sent: {{ outcome.sent }}</strong>
       <span v-if="outcome.waiting">Sending {{ outcome.waiting }} more…</span>

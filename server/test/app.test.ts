@@ -37,7 +37,8 @@ describe('signing in', () => {
     const res = await me(await sign({ email: 'Leader@Example.com' }))
     expect(res.statusCode).toBe(200)
     expect(res.json()).toMatchObject({ email: 'leader@example.com', role: 'leader' })
-    expect(res.json().permissions.sort()).toEqual(['badges', 'schedule'])
+    // A Senior Scouter has all six.
+    expect(res.json().permissions.sort()).toEqual(['badges', 'basic', 'messages', 'money', 'private', 'schedule', 'senior'])
   })
 })
 

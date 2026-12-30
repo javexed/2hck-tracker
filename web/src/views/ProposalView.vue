@@ -10,6 +10,7 @@ import { dollars, toCents, toLocalInput, when } from '../lib/dates'
 import { toast } from '../lib/toast'
 import BadgePicker from '../components/BadgePicker.vue'
 import { useSession } from '../stores/session'
+import { UiButton, UiCheck, UiField, UiInput, UiNotice, UiPageHeading, UiTag, UiTextarea, ask } from '../ui'
 
 const session = useSession()
 
@@ -91,7 +92,7 @@ const send = () => run(async () => {
   toast('Sent to the Scouters. You will see their answer on your home page.')
   await router.replace('/')
 })
-const withdraw = () => confirm('Withdraw this suggestion? It is removed for good.') && run(async () => {
+const withdraw = async () => (await ask({ title: 'Withdraw this suggestion?', body: 'It is removed for good.', yes: 'Withdraw', danger: true })) && run(async () => {
   await api.dropProposal(p.value!.id)
   toast('Suggestion withdrawn')
   await router.replace('/')
@@ -101,7 +102,7 @@ const withdraw = () => confirm('Withdraw this suggestion? It is removed for good
 const note = ref('')
 const decide = (decision: 'approve' | 'return' | 'decline') => run(async () => {
   if (decision !== 'approve' && !note.value.trim()) { problem.value = `Write a note first, so the ${session.words.youth} knows what to do next.`; return }
-  if (decision === 'approve' && !confirm(`Approve "${p.value!.title}"? It goes on the calendar as an event. Sign-up stays closed until you open it.`)) return
+  if (decision === 'approve' && !(await ask({ title: `Approve "${p.value!.title}"?`, body: 'It goes on the calendar as an event. Sign-up stays closed until you open it.', yes: 'Approve' }))) return
   const done = await api.decideProposal(p.value!.id, { decision, note: note.value })
   if (done.eventId) {
     toast('Approved. It is on the calendar: check it over, then open sign-up.')
@@ -114,13 +115,13 @@ const decide = (decision: 'approve' | 'return' | 'decline') => run(async () => {
 </script>
 
 <template>
-  <p><RouterLink to="/">← Home</RouterLink></p>
+  <RouterLink to="/" class="ui-back">← Home</RouterLink>
   <!-- Reading it: the scout after sending, and leaders. -->
   <template v-if="p && !editing">
-    <div class="heading"><h1>{{ p.title }}</h1><span class="tag" :class="{ late: p.status === 'declined' }">{{ PROPOSAL_STATUS[p.status] }}</span></div>
+    <UiPageHeading :title="p.title"><template #tags><UiTag :tone="p.status === 'declined' ? 'problem' : 'neutral'">{{ PROPOSAL_STATUS[p.status] }}</UiTag></template></UiPageHeading>
     <p class="quiet">Suggested by {{ p.mine ? 'you' : p.by }}</p>
-    <p v-if="p.note" class="notice"><strong>{{ p.decidedBy || 'A Scouter' }} wrote:</strong> {{ p.note }}</p>
-    <p v-if="p.eventId"><RouterLink :to="`/events/${p.eventId}`" class="button">See it on the calendar</RouterLink></p>
+    <UiNotice v-if="p.note" tone="info"><strong>{{ p.decidedBy || 'A Scouter' }} wrote:</strong> {{ p.note }}</UiNotice>
+    <p v-if="p.eventId"><UiButton :to="`/events/${p.eventId}`">See it on the calendar</UiButton></p>
     <dl class="facts">
       <dt>What</dt><dd>{{ p.kind || 'Event' }}</dd>
       <dt>When</dt><dd>{{ when(p.startsAt, p.endsAt, false) }}</dd>
@@ -136,18 +137,18 @@ const decide = (decision: 'approve' | 'return' | 'decline') => run(async () => {
       <h2>Timetable</h2>
       <ul class="plain-list"><li v-for="(t, i) in p.timetable" :key="i">{{ shownDay(t.day) }}, {{ clock(t.starts) }}: {{ t.title }}</li></ul>
     </template>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
     <div v-if="p.may.change" class="row tight">
-      <button type="button" @click="editing = true">{{ p.status === 'returned' ? 'Change it and send again' : 'Change it' }}</button>
-      <button type="button" class="link" :disabled="busy" @click="withdraw">Withdraw</button>
+      <UiButton @click="editing = true">{{ p.status === 'returned' ? 'Change it and send again' : 'Change it' }}</UiButton>
+      <UiButton variant="link" :disabled="busy" @click="withdraw">Withdraw</UiButton>
     </div>
     <form v-if="p.may.decide" class="form panel" @submit.prevent>
       <h2>Your answer</h2>
-      <label>Note to the {{ session.words.youth }}<textarea v-model="note" rows="3" maxlength="1000" placeholder="Needed to send it back or decline. Optional when approving."></textarea></label>
+      <UiTextarea v-model="note" :rows="3" maxlength="1000" placeholder="Needed to send it back or decline. Optional when approving." :label="`Note to the ${session.words.youth}`" :required="false" />
       <div class="row tight">
-        <button type="button" :disabled="busy" @click="decide('approve')">Approve: put it on the calendar</button>
-        <button type="button" class="soft" :disabled="busy" @click="decide('return')">Send back to change</button>
-        <button type="button" class="soft" :disabled="busy" @click="decide('decline')">Decline</button>
+        <UiButton :disabled="busy" @click="decide('approve')">Approve: put it on the calendar</UiButton>
+        <UiButton variant="soft" :disabled="busy" @click="decide('return')">Send back to change</UiButton>
+        <UiButton variant="soft" :disabled="busy" @click="decide('decline')">Decline</UiButton>
       </div>
       <p class="quiet small">Approved, it becomes an event marked youth-led, with this timetable and kit list in its camp plan. You can change anything afterwards; sign-up stays closed until you open it.</p>
     </form>
@@ -155,45 +156,45 @@ const decide = (decision: 'approve' | 'return' | 'decline') => run(async () => {
 
   <!-- Filling it in: a scout. -->
   <form v-else-if="editing" class="form" @submit.prevent="send">
-    <h1>{{ p ? 'Change your suggestion' : 'Suggest an event' }}</h1>
+    <UiPageHeading :title="p ? 'Change your suggestion' : 'Suggest an event'" />
     <p class="quiet">Plan it as far as you can. A Scouter reads it and approves it, or writes back with what to change. Only you and the Scouters see it until then.</p>
-    <p v-if="p?.note" class="notice"><strong>{{ p.decidedBy || 'A Scouter' }} wrote:</strong> {{ p.note }}</p>
-    <label>What is it called?<input v-model="f.title" maxlength="120" placeholder="Canoe day on the river" /></label>
-    <label>What kind of thing?<select v-model="f.kind"><option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option></select></label>
+    <UiNotice v-if="p?.note" tone="info"><strong>{{ p.decidedBy || 'A Scouter' }} wrote:</strong> {{ p.note }}</UiNotice>
+    <UiInput v-model="f.title" maxlength="120" placeholder="Canoe day on the river" label="What is it called?" :required="false" />
+    <UiField v-slot="fl" label="What kind of thing?"><select :id="fl.id" class="ui-input" v-model="f.kind"><option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option></select></UiField>
     <div class="row">
-      <label>Day<input v-model="f.date" type="date" required /></label>
-      <label>Starts<input v-model="f.start" type="time" required /></label>
-      <label v-if="f.many">Last day<input v-model="f.lastDate" type="date" :min="f.date" /></label>
-      <label>Ends<input v-model="f.end" type="time" /></label>
+      <UiInput v-model="f.date" type="date" required label="Day" />
+      <UiInput v-model="f.start" type="time" required label="Starts" />
+      <UiInput v-if="f.many" v-model="f.lastDate" type="date" :min="f.date" label="Last day" :required="false" />
+      <UiInput v-model="f.end" type="time" label="Ends" :required="false" />
     </div>
-    <label class="check"><input v-model="f.many" type="checkbox" /> More than one day</label>
-    <label>Where?<input v-model="f.location" maxlength="200" /></label>
-    <label>Why should we do it?<textarea v-model="f.why" rows="3" maxlength="1000" placeholder="What we will learn or get out of it"></textarea></label>
-    <label>Cost for each {{ session.words.youth }}, in dollars<input v-model="f.cost" inputmode="decimal" placeholder="0" /></label>
-    <label>Who leads which part?<textarea v-model="f.leads" rows="3" maxlength="1000" placeholder="One line each: who, and what they look after"></textarea></label>
-    <label>What to bring, one thing a line<textarea v-model="f.bring" rows="4" maxlength="2000"></textarea></label>
+    <UiCheck v-model="f.many">More than one day</UiCheck>
+    <UiInput v-model="f.location" maxlength="200" label="Where?" :required="false" />
+    <UiTextarea v-model="f.why" :rows="3" maxlength="1000" placeholder="What we will learn or get out of it" label="Why should we do it?" :required="false" />
+    <UiInput v-model="f.cost" inputmode="decimal" placeholder="0" :label="`Cost for each ${session.words.youth}, in dollars`" :required="false" />
+    <UiTextarea v-model="f.leads" :rows="3" maxlength="1000" placeholder="One line each: who, and what they look after" label="Who leads which part?" :required="false" />
+    <UiTextarea v-model="f.bring" :rows="4" maxlength="2000" label="What to bring, one thing a line" :required="false" />
     <fieldset>
       <legend>Timetable</legend>
       <div v-for="(t, i) in f.timetable" :key="i" class="row tight">
-        <select v-if="dayNames.length > 1" v-model.number="t.day" aria-label="Day"><option v-for="(d, n) in dayNames" :key="n" :value="n">{{ d }}</option></select>
-        <input v-model="t.starts" type="time" aria-label="Time" />
-        <span class="grow"><input v-model="t.title" maxlength="120" aria-label="What happens" placeholder="What happens" /></span>
-        <button type="button" class="link small" @click="f.timetable.splice(i, 1)">Remove</button>
+        <select class="ui-input" v-if="dayNames.length > 1" v-model.number="t.day" aria-label="Day"><option v-for="(d, n) in dayNames" :key="n" :value="n">{{ d }}</option></select>
+        <input class="ui-input" v-model="t.starts" type="time" aria-label="Time" />
+        <span class="grow"><input class="ui-input" v-model="t.title" maxlength="120" aria-label="What happens" placeholder="What happens" /></span>
+        <UiButton variant="link" class="small" @click="f.timetable.splice(i, 1)">Remove</UiButton>
       </div>
-      <button type="button" class="soft small" @click="f.timetable.push({ day: 0, starts: f.timetable.at(-1)?.starts ?? f.start, title: '' })">Add a line</button>
+      <UiButton variant="soft" class="small" @click="f.timetable.push({ day: 0, starts: f.timetable.at(-1)?.starts ?? f.start, title: '' })">Add a line</UiButton>
     </fieldset>
     <fieldset>
       <legend>What it helps with</legend>
       <div class="areas" role="group" aria-label="Program Areas">
-        <label v-for="a in PROGRAM_AREAS" :key="a.id" class="check"><input v-model="f.areas" type="checkbox" :value="a.id" /> {{ a.name }}</label>
+        <label v-for="a in PROGRAM_AREAS" :key="a.id" class="ui-check"><input v-model="f.areas" type="checkbox" :value="a.id" /><span>{{ a.name }}</span></label>
       </div>
       <BadgePicker v-model="f.requirementIds" :badge-ids="[...new Set(p?.requirements.map((r) => r.badgeId) ?? [])]" />
     </fieldset>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
     <div class="row tight">
-      <button type="submit" :disabled="busy">Send to the Scouters</button>
-      <RouterLink to="/" class="button soft">Cancel</RouterLink>
+      <UiButton type="submit" :disabled="busy">Send to the Scouters</UiButton>
+      <UiButton variant="soft" to="/">Cancel</UiButton>
     </div>
   </form>
-  <p v-else-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-else-if="problem" tone="problem">{{ problem }}</UiNotice>
 </template>

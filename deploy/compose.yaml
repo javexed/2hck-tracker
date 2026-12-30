@@ -6,11 +6,19 @@
 name: tracker
 services:
   app:
-    build: { context: .., dockerfile: deploy/Dockerfile }
+    build: { context: .., dockerfile: deploy/Dockerfile, args: { ST_IMPORT: "${ST_IMPORT:-off}", MYSCOUTS_IMPORT: "${MYSCOUTS_IMPORT:-off}" } }
     image: 2hck-tracker:latest
     env_file: .env
     environment:
       DATABASE_URL: postgres://tracker:${DB_PASSWORD}@db:5432/tracker
+      ST_IMPORT_DIR: /import/copy
+      MYSCOUTS_IMPORT_DIR: /import/myscouts
+      OCR_URL: http://ocr:8000
+    networks: [default, ocr]
+    # The import from ScoutsTracker (ST_IMPORT=on) keeps its copy here while it runs, and its browser needs /tmp.
+    tmpfs: [/tmp]
+    volumes:
+      - import:/import
     depends_on:
       db: { condition: service_healthy }
     restart: unless-stopped
@@ -38,6 +46,19 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+
+  # The receipt reader (see ocr/): reads the text on a receipt's photo for the Books page, when IT has turned that on.
+  # It is on a network of its own with only the app: it cannot reach the internet or anything else, and keeps nothing.
+  ocr:
+    build: { context: ../ocr }
+    image: tracker-ocr:latest
+    networks: [ocr]
+    tmpfs: [/tmp]
+    mem_limit: 768m
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
 
   cloudflared:
     image: cloudflare/cloudflared:2026.12.2
@@ -78,3 +99,8 @@ services:
 volumes:
   db:
   studio:
+  import:
+
+networks:
+  ocr:
+    internal: true

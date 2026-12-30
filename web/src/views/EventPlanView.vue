@@ -8,6 +8,7 @@ import { api, ApiError, problemText } from '../api'
 import { when } from '../lib/dates'
 import { forgetFile, lastFile, saveFile } from '../lib/download'
 import { useSession } from '../stores/session'
+import { UiButton, UiField, UiInput, UiNotice, UiPageHeading, UiTextarea, ask } from '../ui'
 
 const props = defineProps<{ id: number }>()
 const router = useRouter()
@@ -45,7 +46,7 @@ onMounted(async () => {
     problem.value = problemText(e)
   }
 })
-onBeforeRouteLeave(() => !dirty.value || confirm('Leave without saving the changes to the plan?'))
+onBeforeRouteLeave(async () => !dirty.value || (await ask({ title: 'Leave without saving?', body: 'The changes to the plan are lost.', yes: 'Leave' })))
 onBeforeUnmount(forgetFile)
 
 // The map: a pin where the outing is, the hospitals near it, and the way to the one chosen.
@@ -175,31 +176,31 @@ async function pdf(contacts: boolean) {
 </script>
 
 <template>
-  <p><RouterLink :to="forForm ? `/events/${id}/form` : `/events/${id}`">← {{ forForm ? 'Activity form' : 'Event' }}</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <RouterLink :to="forForm ? `/events/${id}/form` : `/events/${id}`" class="ui-back">← {{ forForm ? 'Activity form' : 'Event' }}</RouterLink>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <form v-if="event" class="form" @submit.prevent="save">
-    <h1>Emergency response plan</h1>
+    <UiPageHeading title="Emergency response plan" />
     <dl class="facts">
       <dt>Outing</dt><dd>{{ event.title }}</dd>
       <dt>When</dt><dd>{{ when(event.startsAt, event.endsAt, event.allDay) }}</dd>
       <dt>Where</dt><dd>{{ event.location || 'Not said yet: set it on the event' }}</dd>
     </dl>
     <div class="row plan-copies">
-      <button type="button" class="soft" :disabled="busy" @click="pdf(false)">Copy for approval (PDF)</button>
-      <button v-if="session.may('private')" type="button" class="soft" :disabled="busy" @click="pdf(true)">Leaders' copy with contacts (PDF)</button>
+      <UiButton variant="soft" :disabled="busy" @click="pdf(false)">Copy for approval (PDF)</UiButton>
+      <UiButton v-if="session.may('private')" variant="soft" :disabled="busy" @click="pdf(true)">Leaders' copy with contacts (PDF)</UiButton>
       <RouterLink v-if="session.may('private')" :to="`/events/${id}/emergency`">Contacts and health details</RouterLink>
       <span v-if="busy" class="quiet small">Preparing…</span>
     </div>
-    <p v-if="lastFile" class="notice no-print" role="status">Saved to your downloads as <strong>{{ lastFile.name }}</strong>. Cannot find it? <a :href="lastFile.url" target="_blank" rel="noopener">Open it here</a>.</p>
-      <label>First aiders<input v-model="f.firstAiders" maxlength="300" :placeholder="aidersGoing" /></label>
+    <UiNotice v-if="lastFile" tone="info" class="no-print">Saved to your downloads as <strong>{{ lastFile.name }}</strong>. Cannot find it? <a :href="lastFile.url" target="_blank" rel="noopener">Open it here</a>.</UiNotice>
+      <UiInput v-model="f.firstAiders" maxlength="300" :placeholder="aidersGoing" label="First aiders" :required="false" />
       <p v-if="!f.firstAiders.trim()" class="quiet small">{{ aidersGoing ? `Left blank, the plan names who is going with first aid in date: ${aidersGoing}.` : 'Nobody who has said yes holds first aid in date. Name the first aiders here once that changes, or it stays blank on the plan.' }}</p>
-      <label>Emergency driver<input v-model="f.emergencyDriver" maxlength="200" /></label>
-      <label>Nearest hospital, with directions<textarea v-model="f.hospital" :rows="f.hospital.length > 200 ? 10 : 3" maxlength="4000"></textarea></label>
+      <UiInput v-model="f.emergencyDriver" maxlength="200" label="Emergency driver" :required="false" />
+      <UiTextarea v-model="f.hospital" :rows="f.hospital.length > 200 ? 10 : 3" maxlength="4000" label="Nearest hospital, with directions" :required="false" />
       <div class="row">
-        <button v-if="!mapOpen" type="button" class="soft" :disabled="looking" @click="openMap">{{ looking ? 'Looking…' : pin ? 'Show the map' : 'Find it on the map' }}</button>
+        <UiButton v-if="!mapOpen" variant="soft" :disabled="looking" @click="openMap">{{ looking ? 'Looking…' : pin ? 'Show the map' : 'Find it on the map' }}</UiButton>
         <template v-else>
           <span class="quiet small">{{ pin ? 'Drag the red pin, or click the map, to where the outing is. Hospitals are the green H marks.' : 'Click the map where the outing is.' }}</span>
-          <button v-if="pin" type="button" class="link" @click="clearPin">Remove the pin</button>
+          <UiButton v-if="pin" variant="link" @click="clearPin">Remove the pin</UiButton>
         </template>
         <span v-if="looking && mapOpen" class="quiet small">Looking…</span>
         <span v-if="lookProblem" class="problem" role="alert">{{ lookProblem }}</span>
@@ -208,37 +209,35 @@ async function pdf(contacts: boolean) {
       <PlaceMap v-if="mapOpen" :pin="pin" :hospitals="near?.hospitals ?? []" :chosen="chosen?.name ?? ''" :line="road" @pin="movePin" @choose="choose" />
       <p v-if="stale" class="row">
         <span class="quiet">The pin moved, and you have changed the directions by hand.</span>
-        <button type="button" class="soft" @click="redraft">Write them again from the pin</button>
+        <UiButton variant="soft" @click="redraft">Write them again from the pin</UiButton>
       </p>
       <ul v-if="mapOpen && near" class="plain hospitals">
         <li v-if="near.found" class="quiet small">The map put “Where” at {{ near.found }}. Move the pin if that is not it.</li>
         <li v-for="h in near.hospitals" :key="h.name + h.km">
-          <button type="button" class="link" @click="choose(h)">{{ h.name }}</button>
+          <UiButton variant="link" @click="choose(h)">{{ h.name }}</UiButton>
           <span class="quiet small"> {{ h.km }} km in a straight line<template v-if="h.address"> · {{ h.address }}</template><template v-if="!h.emergency"> · check it has an emergency department</template><template v-if="chosen?.name === h.name"> · chosen</template></span>
         </li>
         <li v-if="!near.hospitals.length" class="quiet">No hospital within 100 km on the map.</li>
       </ul>
-      <label>Meeting point<input v-model="f.meetingPoint" maxlength="300" /></label>
-      <label>Evacuation: exits, and where to shelter<textarea v-model="f.evacuation" rows="3" maxlength="2000"></textarea></label>
-      <label>Equipment in use: knives, axes, stoves<textarea v-model="f.equipment" rows="2" maxlength="2000"></textarea></label>
+      <UiInput v-model="f.meetingPoint" maxlength="300" label="Meeting point" :required="false" />
+      <UiTextarea v-model="f.evacuation" :rows="3" maxlength="2000" label="Evacuation: exits, and where to shelter" :required="false" />
+      <UiTextarea v-model="f.equipment" :rows="2" maxlength="2000" label="Equipment in use: knives, axes, stoves" :required="false" />
       <h3>Risks</h3>
       <div v-for="(r, i) in f.risks" :key="i" class="risk">
-        <label>Risk<input v-model="r.risk" maxlength="300" /></label>
-        <label>How it is handled<textarea v-model="r.plan" rows="3" maxlength="1500"></textarea></label>
+        <UiInput v-model="r.risk" maxlength="300" label="Risk" :required="false" />
+        <UiTextarea v-model="r.plan" :rows="3" maxlength="1500" label="How it is handled" :required="false" />
         <div class="row">
-          <label>Lead<input v-model="r.lead" maxlength="100" /></label>
-          <button type="button" class="link" @click="f.risks.splice(i, 1)">Remove</button>
+          <UiInput v-model="r.lead" maxlength="100" label="Lead" :required="false" />
+          <UiButton variant="link" @click="f.risks.splice(i, 1)">Remove</UiButton>
         </div>
       </div>
-      <label v-if="f.risks.length < 30">Add a risk
-        <select v-model="addingRisk" @change="addRisk">
+      <UiField v-if="f.risks.length < 30" v-slot="fl" label="Add a risk"><select :id="fl.id" class="ui-input" v-model="addingRisk" @change="addRisk">
           <option value="">Choose…</option>
           <option v-for="(r, i) in standard" :key="r.risk" :value="String(i)" :disabled="f.risks.some((x) => x.risk === r.risk)">{{ r.risk }}</option>
           <option value="own">Another, in your own words</option>
-        </select>
-      </label>
+        </select></UiField>
     <div class="row">
-      <button type="submit" :disabled="busy">{{ busy ? 'Saving…' : forForm ? 'Save and go back to the form' : 'Save' }}</button>
+      <UiButton type="submit" :disabled="busy">{{ busy ? 'Saving…' : forForm ? 'Save and go back to the form' : 'Save' }}</UiButton>
       <span v-if="dirty" class="quiet small">Not saved yet.</span>
     </div>
   </form>

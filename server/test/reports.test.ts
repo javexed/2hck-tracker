@@ -8,6 +8,8 @@ beforeAll(async () => {
   t = await setup('reports')
   await t.person('full@example.com', 'leader', ['basic', 'private', 'schedule'])
   await t.person('basic@example.com', 'leader', ['basic'])
+  // Every leader sees private details and money; a committee member given the roster alone does not.
+  await t.person('roster@example.com', 'committee', ['basic'])
   await t.person('mum@example.com', 'parent', [])
   const m = await t.db.insertInto('member').values([
     { first_name: 'Kim', last_name: 'K', kind: 'youth', role: 'scout', private_details: t.seal.seal([{ kind: 'allergies', label: '', value: 'Peanuts' }, { kind: 'phone', label: 'Mum', value: '905-555-0100' }]) },
@@ -23,7 +25,7 @@ afterAll(async () => t?.close())
 
 describe('the emergency list', () => {
   it('is only for leaders who may see private details, and each look is recorded', async () => {
-    expect((await t.as('basic@example.com', 'GET', `/api/events/${camp}/emergency-list`)).statusCode).toBe(403)
+    expect((await t.as('roster@example.com', 'GET', `/api/events/${camp}/emergency-list`)).statusCode).toBe(403)
     expect((await t.as('mum@example.com', 'GET', `/api/events/${camp}/emergency-list`)).statusCode).toBe(403)
     const list = (await t.as('full@example.com', 'GET', `/api/events/${camp}/emergency-list`)).json()
     expect(list.people).toHaveLength(1) // only those going
@@ -66,7 +68,7 @@ describe('more reports', () => {
     await t.person('money@example.com', 'leader', ['basic', 'money'])
     await t.db.updateTable('event').set({ cost_youth_cents: 5000 }).where('id', '=', camp).execute()
     await t.db.insertInto('payment').values({ member_id: kim, event_id: camp, cents: 2000, method: 'cash', on_day: '2026-04-20' }).execute()
-    expect((await t.as('basic@example.com', 'GET', '/api/reports/money?from=2026-01-01&to=2026-12-31')).statusCode).toBe(403)
+    expect((await t.as('roster@example.com', 'GET', '/api/reports/money?from=2026-01-01&to=2026-12-31')).statusCode).toBe(403)
     expect((await t.as('money@example.com', 'GET', '/api/reports/money?from=2026-01-01&to=2026-12-31')).json()).toEqual([{ memberId: kim, name: 'Kim K', kind: 'youth', chargedCents: 5000, paidCents: 2000 }])
   })
 })

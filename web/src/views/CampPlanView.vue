@@ -10,6 +10,7 @@ import { when } from '../lib/dates'
 import { toast } from '../lib/toast'
 import CampBlockForm from '../components/CampBlockForm.vue'
 import { useSession } from '../stores/session'
+import { UiButton, UiField, UiInput, UiNotice, UiPageHeading, UiTag, ask } from '../ui'
 
 const session = useSession()
 
@@ -78,10 +79,10 @@ function saveBlock(input: CampBlockInput) {
   if (o.mode === 'edit') return act(() => api.saveCampBlock(props.id, o.block!.id, input), 'Saved')
   return act(() => api.addCampBlock(props.id, o.mode === 'change' ? { ...input, replaces: o.block!.id } : input), leader ? 'Added to the timetable' : 'Suggestion sent to the Scouters')
 }
-const remove = (b: CampBlock) => {
+const remove = async (b: CampBlock) => {
   const mine = b.status === 'suggested' && b.mine && !plan.value!.may.edit
-  const ask = b.status === 'agreed' ? `Take "${b.title}" off the timetable?` : mine ? `Withdraw your suggestion "${b.title}"?` : `Decline the suggestion "${b.title}"?`
-  if (confirm(ask)) void act(() => api.dropCampBlock(props.id, b.id), b.status === 'agreed' ? 'Taken off the timetable' : mine ? 'Suggestion withdrawn' : 'Suggestion declined')
+  const question = b.status === 'agreed' ? `Take "${b.title}" off the timetable?` : mine ? `Withdraw your suggestion "${b.title}"?` : `Decline the suggestion "${b.title}"?`
+  if (await ask({ title: question, yes: b.status === 'agreed' ? 'Take off' : mine ? 'Withdraw' : 'Decline', danger: true })) void act(() => api.dropCampBlock(props.id, b.id), b.status === 'agreed' ? 'Taken off the timetable' : mine ? 'Suggestion withdrawn' : 'Suggestion declined')
 }
 const accept = (b: CampBlock) => act(() => api.acceptCampBlock(props.id, b.id), b.replaces === null ? 'Added to the timetable' : 'Change made')
 
@@ -167,31 +168,28 @@ onMounted(async () => {
     problem.value = problemText(e)
   }
 })
-onBeforeRouteLeave(() => !dirty.value || confirm('Leave without saving the changes to the duties and lists?'))
+onBeforeRouteLeave(async () => !dirty.value || (await ask({ title: 'Leave without saving?', body: 'The changes to the duties and lists are lost.', yes: 'Leave' })))
 const print = () => window.print()
 </script>
 
 <template>
   <p class="no-print"><RouterLink :to="`/events/${id}`">← Event</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <div v-if="plan" class="camp">
-    <div class="heading">
-      <h1>Camp plan</h1>
-      <button type="button" class="soft no-print" @click="print">Print</button>
-    </div>
+    <UiPageHeading title="Camp plan">
+      <UiButton variant="soft" class="no-print" @click="print">Print</UiButton>
+    </UiPageHeading>
     <p><strong>{{ plan.event.title }}</strong> · {{ when(plan.event.startsAt, plan.event.endsAt, plan.event.allDay) }}<template v-if="plan.event.location"> · {{ plan.event.location }}</template></p>
     <p class="quiet">Going so far: {{ plan.going.youth }} youth and {{ plan.going.adults }} adults.</p>
-    <p v-if="plan.may.suggest" class="notice no-print">This is your camp to plan. Suggest an activity or a meal for any day, or a change to something already here. The Scouters look at every suggestion.</p>
-    <p v-if="plan.may.edit && waiting" class="notice no-print" role="status"><strong>{{ waiting }}</strong> {{ waiting === 1 ? `suggestion from a ${session.words.youth} is` : `suggestions from ${session.words.youth}s are` }} waiting below, marked with a dashed line.</p>
+    <UiNotice v-if="plan.may.suggest" tone="info" class="no-print">This is your camp to plan. Suggest an activity or a meal for any day, or a change to something already here. The Scouters look at every suggestion.</UiNotice>
+    <UiNotice v-if="plan.may.edit && waiting" tone="info" class="no-print"><strong>{{ waiting }}</strong> {{ waiting === 1 ? `suggestion from a ${session.words.youth} is` : `suggestions from ${session.words.youth}s are` }} waiting below, marked with a dashed line.</UiNotice>
 
     <div v-if="plan.may.edit && empty && plan.sources.length" class="panel no-print">
-      <label>Start from an earlier camp
-        <select v-model.number="copyFrom">
+      <UiField v-slot="fl" label="Start from an earlier camp"><select :id="fl.id" class="ui-input" v-model.number="copyFrom">
           <option :value="0">Choose…</option>
           <option v-for="s in plan.sources" :key="s.id" :value="s.id">{{ s.title }} ({{ when(s.startsAt, null, true) }})</option>
-        </select>
-      </label>
-      <div class="row tight"><button type="button" :disabled="!copyFrom || busy" @click="copy">Copy its plan</button><span class="quiet small">Its timetable, duties and lists come across; the days line up from the first day.</span></div>
+        </select></UiField>
+      <div class="row tight"><UiButton :disabled="!copyFrom || busy" @click="copy">Copy its plan</UiButton><span class="quiet small">Its timetable, duties and lists come across; the days line up from the first day.</span></div>
     </div>
 
     <section aria-label="Timetable">
@@ -204,7 +202,7 @@ const print = () => window.print()
             <div class="camp-block" :class="[b.kind, { suggested: b.status === 'suggested' }]">
               <div class="time">{{ span(b) }}</div>
               <div class="body">
-                <strong>{{ b.title }}</strong><span v-if="b.kind === 'meal'" class="tag">Meal</span>
+                <strong>{{ b.title }}</strong><UiTag v-if="b.kind === 'meal'">Meal</UiTag>
                 <div v-if="b.status === 'suggested'" class="small"><em>Suggested by {{ b.mine ? 'you' : b.by || `a ${session.words.youth}` }}</em></div>
                 <div v-if="b.menu" class="small multiline">{{ b.menu }}</div>
                 <div v-if="b.lead" class="small quiet">Run by {{ b.lead }}</div>
@@ -212,16 +210,16 @@ const print = () => window.print()
                 <div v-if="b.area || b.requirements.length" class="small quiet">{{ [areaName(b.area), badgeWork(b)].filter(Boolean).join(' · ') }}</div>
                 <div class="row tight no-print acts">
                   <template v-if="plan.may.edit">
-                    <button v-if="b.status === 'suggested'" type="button" class="small" :disabled="busy" @click="accept(b)">Add it to the timetable</button>
-                    <button type="button" class="link small" @click="open = { mode: 'edit', day: b.day, block: b }">Change</button>
-                    <button type="button" class="link small" :disabled="busy" @click="remove(b)">{{ b.status === 'suggested' ? 'Decline' : 'Remove' }}</button>
+                    <UiButton v-if="b.status === 'suggested'" class="small" :disabled="busy" @click="accept(b)">Add it to the timetable</UiButton>
+                    <UiButton variant="link" class="small" @click="open = { mode: 'edit', day: b.day, block: b }">Change</UiButton>
+                    <UiButton variant="link" class="small" :disabled="busy" @click="remove(b)">{{ b.status === 'suggested' ? 'Decline' : 'Remove' }}</UiButton>
                   </template>
                   <template v-else-if="plan.may.suggest">
                     <template v-if="b.status === 'suggested' && b.mine">
-                      <button type="button" class="link small" @click="open = { mode: 'edit', day: b.day, block: b }">Change</button>
-                      <button type="button" class="link small" :disabled="busy" @click="remove(b)">Withdraw</button>
+                      <UiButton variant="link" class="small" @click="open = { mode: 'edit', day: b.day, block: b }">Change</UiButton>
+                      <UiButton variant="link" class="small" :disabled="busy" @click="remove(b)">Withdraw</UiButton>
                     </template>
-                    <button v-else-if="b.status === 'agreed'" type="button" class="link small" @click="open = { mode: 'change', day: b.day, block: b }">Suggest a change</button>
+                    <UiButton v-else-if="b.status === 'agreed'" variant="link" class="small" @click="open = { mode: 'change', day: b.day, block: b }">Suggest a change</UiButton>
                   </template>
                 </div>
               </div>
@@ -236,12 +234,12 @@ const print = () => window.print()
                 <div v-if="c.notes" class="small multiline">{{ c.notes }}</div>
                 <div class="row tight no-print acts">
                   <template v-if="plan.may.edit">
-                    <button type="button" class="small" :disabled="busy" @click="accept(c)">Make the change</button>
-                    <button type="button" class="link small" :disabled="busy" @click="remove(c)">Decline</button>
+                    <UiButton class="small" :disabled="busy" @click="accept(c)">Make the change</UiButton>
+                    <UiButton variant="link" class="small" :disabled="busy" @click="remove(c)">Decline</UiButton>
                   </template>
                   <template v-else-if="c.mine">
-                    <button type="button" class="link small" @click="open = { mode: 'edit', day: c.day, block: c }">Change</button>
-                    <button type="button" class="link small" :disabled="busy" @click="remove(c)">Withdraw</button>
+                    <UiButton variant="link" class="small" @click="open = { mode: 'edit', day: c.day, block: c }">Change</UiButton>
+                    <UiButton variant="link" class="small" :disabled="busy" @click="remove(c)">Withdraw</UiButton>
                   </template>
                 </div>
               </div>
@@ -250,14 +248,14 @@ const print = () => window.print()
           </li>
         </ul>
         <CampBlockForm v-if="open?.mode === 'new' && open.day === d" :start="formStart" :badge-ids="[]" :days="dayChoices" :suggesting="!plan.may.edit" :busy="busy" :heading="formHeading" @save="saveBlock" @cancel="open = null" />
-        <button v-else-if="plan.may.edit || plan.may.suggest" type="button" class="soft small no-print" @click="open = { mode: 'new', day: d, block: null }">{{ plan.may.edit ? 'Add' : 'Suggest something' }}</button>
+        <UiButton v-else-if="plan.may.edit || plan.may.suggest" variant="soft" class="small no-print" @click="open = { mode: 'new', day: d, block: null }">{{ plan.may.edit ? 'Add' : 'Suggest something' }}</UiButton>
       </div>
     </section>
 
     <section aria-label="Duties">
       <div class="heading">
         <h2>Duties</h2>
-        <button v-if="plan.may.lists && !editing" type="button" class="soft small no-print" @click="editing = true">{{ plan.may.edit ? 'Change duties, tents, rides and lists' : 'Fill in duties and lists' }}</button>
+        <UiButton v-if="plan.may.lists && !editing" variant="soft" class="small no-print" @click="editing = true">{{ plan.may.edit ? 'Change duties, tents, rides and lists' : 'Fill in duties and lists' }}</UiButton>
       </div>
       <p v-if="!roster.length" class="quiet small">{{ plan.may.lists ? 'No duties set yet.' : 'The Scouters have not set the duties yet.' }}</p>
       <div v-if="roster.length" class="scroll-x">
@@ -266,9 +264,9 @@ const print = () => window.print()
           <tbody>
             <tr v-for="(r, i) in roster" :key="i">
               <template v-if="editing">
-                <td><input v-model="r.duty" maxlength="60" aria-label="Duty" /></td>
-                <td v-for="d in days" :key="d"><input v-model="r.who[d]" maxlength="80" list="camp-patrols" :aria-label="`${r.duty}, ${dayName(d)}`" /></td>
-                <td class="no-print"><button type="button" class="link small" @click="roster.splice(i, 1)">Remove</button></td>
+                <td><input class="ui-input" v-model="r.duty" maxlength="60" aria-label="Duty" /></td>
+                <td v-for="d in days" :key="d"><input class="ui-input" v-model="r.who[d]" maxlength="80" list="camp-patrols" :aria-label="`${r.duty}, ${dayName(d)}`" /></td>
+                <td class="no-print"><UiButton variant="link" class="small" @click="roster.splice(i, 1)">Remove</UiButton></td>
               </template>
               <template v-else>
                 <th>{{ r.duty }}</th>
@@ -280,9 +278,9 @@ const print = () => window.print()
         <datalist id="camp-patrols"><option v-for="p in plan.patrols" :key="p" :value="p" /></datalist>
       </div>
       <div v-if="editing" class="row tight no-print">
-        <button type="button" class="soft small" @click="roster.push({ duty: '', who: days.map(() => '') })">Add a duty</button>
-        <button v-if="USUAL_DUTIES.some((d) => !roster.some((r) => r.duty === d))" type="button" class="soft small" @click="usualDuties">Add the usual duties</button>
-        <button v-if="roster.length && plan.patrols.length" type="button" class="soft small" @click="rotate">Take turns by {{ session.words.group }}</button>
+        <UiButton variant="soft" class="small" @click="roster.push({ duty: '', who: days.map(() => '') })">Add a duty</UiButton>
+        <UiButton v-if="USUAL_DUTIES.some((d) => !roster.some((r) => r.duty === d))" variant="soft" class="small" @click="usualDuties">Add the usual duties</UiButton>
+        <UiButton v-if="roster.length && plan.patrols.length" variant="soft" class="small" @click="rotate">Take turns by {{ session.words.group }}</UiButton>
       </div>
     </section>
 
@@ -292,11 +290,11 @@ const print = () => window.print()
       <div class="camp-groups">
         <div v-for="(t, i) in tents" :key="i" class="camp-group" :class="{ warn: mixed(t) }">
           <template v-if="places">
-            <div class="row tight"><input v-model="t.name" maxlength="40" aria-label="Tent name" /><button type="button" class="link small" @click="tents.splice(i, 1)">Remove</button></div>
+            <div class="row tight"><input class="ui-input" v-model="t.name" maxlength="40" aria-label="Tent name" /><UiButton variant="link" class="small" @click="tents.splice(i, 1)">Remove</UiButton></div>
             <ul class="plain-list">
-              <li v-for="(n, j) in t.who" :key="n">{{ n }} <button type="button" class="link small" :aria-label="`Take ${n} out of ${t.name}`" @click="t.who.splice(j, 1)">Take out</button></li>
+              <li v-for="(n, j) in t.who" :key="n">{{ n }} <UiButton variant="link" class="small" :aria-label="`Take ${n} out of ${t.name}`" @click="t.who.splice(j, 1)">Take out</UiButton></li>
             </ul>
-            <select v-if="noTent.length" :aria-label="`Add someone to ${t.name}`" @change="put(t.who, $event)">
+            <select class="ui-input" v-if="noTent.length" :aria-label="`Add someone to ${t.name}`" @change="put(t.who, $event)">
               <option value="">Add someone…</option>
               <option v-for="n in noTent" :key="n" :value="n">{{ n }}</option>
             </select>
@@ -309,7 +307,7 @@ const print = () => window.print()
         </div>
       </div>
       <p v-if="plan.may.edit && tents.length && noTent.length" class="small quiet">Not in a tent yet: {{ noTent.join(', ') }}</p>
-      <button v-if="places" type="button" class="soft small no-print" @click="tents.push({ name: `Tent ${tents.length + 1}`, who: [] })">Add a tent</button>
+      <UiButton v-if="places" variant="soft" class="small no-print" @click="tents.push({ name: `Tent ${tents.length + 1}`, who: [] })">Add a tent</UiButton>
     </section>
 
     <section v-if="rides.length || plan.may.lists" aria-label="Rides">
@@ -318,17 +316,17 @@ const print = () => window.print()
       <div class="camp-groups">
         <div v-for="(r, i) in rides" :key="i" class="camp-group" :class="{ warn: full(r) }">
           <template v-if="places">
-            <label>Driver<input v-model="r.driver" maxlength="80" list="camp-adults" /></label>
-            <label>Seats for passengers<input v-model.number="r.seats" type="number" min="1" max="60" class="short" /></label>
-            <label>Where and when<input v-model="r.note" maxlength="200" placeholder="Church lot, 6 p.m." /></label>
+            <UiInput v-model="r.driver" maxlength="80" list="camp-adults" label="Driver" :required="false" />
+            <UiInput v-model.number="r.seats" type="number" min="1" max="60" label="Seats for passengers" :required="false" />
+            <UiInput v-model="r.note" maxlength="200" placeholder="Church lot, 6 p.m." label="Where and when" :required="false" />
             <ul class="plain-list">
-              <li v-for="(n, j) in r.who" :key="n">{{ n }} <button type="button" class="link small" :aria-label="`Take ${n} out of ${r.driver}'s car`" @click="r.who.splice(j, 1)">Take out</button></li>
+              <li v-for="(n, j) in r.who" :key="n">{{ n }} <UiButton variant="link" class="small" :aria-label="`Take ${n} out of ${r.driver}'s car`" @click="r.who.splice(j, 1)">Take out</UiButton></li>
             </ul>
-            <select v-if="noRide.length" :aria-label="`Add someone to ${r.driver || 'this'} car`" @change="put(r.who, $event)">
+            <select class="ui-input" v-if="noRide.length" :aria-label="`Add someone to ${r.driver || 'this'} car`" @change="put(r.who, $event)">
               <option value="">Add a passenger…</option>
               <option v-for="n in noRide" :key="n" :value="n">{{ n }}</option>
             </select>
-            <button type="button" class="link small" @click="rides.splice(i, 1)">Remove this ride</button>
+            <UiButton variant="link" class="small" @click="rides.splice(i, 1)">Remove this ride</UiButton>
           </template>
           <template v-else>
             <strong>{{ r.driver }}</strong> <span class="quiet small">{{ r.who.length }} of {{ r.seats }} seats</span>
@@ -340,7 +338,7 @@ const print = () => window.print()
       </div>
       <datalist id="camp-adults"><option v-for="n in plan.goingNames.adults" :key="n" :value="n" /></datalist>
       <p v-if="plan.may.edit && rides.length && noRide.length" class="small quiet">No ride yet: {{ noRide.join(', ') }}</p>
-      <button v-if="places" type="button" class="soft small no-print" @click="rides.push({ driver: '', seats: 4, who: [], note: '' })">Add a ride</button>
+      <UiButton v-if="places" variant="soft" class="small no-print" @click="rides.push({ driver: '', seats: 4, who: [], note: '' })">Add a ride</UiButton>
     </section>
 
     <section aria-label="Menu and shopping">
@@ -364,8 +362,8 @@ const print = () => window.print()
       <h2>What to bring</h2>
       <h3>Each {{ session.words.youth }}</h3>
       <template v-if="editing">
-        <label class="no-print">One thing a line<textarea v-model="kit" rows="10"></textarea></label>
-        <button type="button" class="soft small no-print" @click="usualKit">Add the usual kit list</button>
+        <label class="no-print">One thing a line<textarea class="ui-input" v-model="kit" rows="10"></textarea></label>
+        <UiButton variant="soft" class="small no-print" @click="usualKit">Add the usual kit list</UiButton>
       </template>
       <template v-else>
         <p v-if="!plan.gearPersonal.length" class="quiet small">No kit list yet.</p>
@@ -381,21 +379,21 @@ const print = () => window.print()
         <tbody>
           <tr v-for="(g, i) in gear" :key="i">
             <template v-if="editing">
-              <td><input v-model="g.item" maxlength="120" aria-label="Gear" /></td>
-              <td><input v-model="g.who" maxlength="80" aria-label="Who brings it" /></td>
+              <td><input class="ui-input" v-model="g.item" maxlength="120" aria-label="Gear" /></td>
+              <td><input class="ui-input" v-model="g.who" maxlength="80" aria-label="Who brings it" /></td>
               <td class="box"><input v-model="g.packed" type="checkbox" aria-label="Packed" /></td>
-              <td class="no-print"><button type="button" class="link small" @click="gear.splice(i, 1)">Remove</button></td>
+              <td class="no-print"><UiButton variant="link" class="small" @click="gear.splice(i, 1)">Remove</UiButton></td>
             </template>
             <template v-else><td>{{ g.item }}</td><td>{{ g.who }}</td><td class="box">{{ g.packed ? '☑' : '☐' }}</td></template>
           </tr>
         </tbody>
       </table>
-      <button v-if="editing" type="button" class="soft small no-print" @click="gear.push({ item: '', who: '', packed: false })">Add gear</button>
+      <UiButton v-if="editing" variant="soft" class="small no-print" @click="gear.push({ item: '', who: '', packed: false })">Add gear</UiButton>
     </section>
 
     <div v-if="editing" class="camp-save no-print">
-      <button type="button" :disabled="busy || !dirty" @click="saveLists">Save</button>
-      <button type="button" class="soft" @click="cancelLists">Cancel</button>
+      <UiButton :disabled="busy || !dirty" @click="saveLists">Save</UiButton>
+      <UiButton variant="soft" @click="cancelLists">Cancel</UiButton>
       <span v-if="dirty" class="quiet small">Not saved yet.</span>
     </div>
   </div>

@@ -5,6 +5,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { ROLE_LABELS, STATUS_LABELS, type MemberRecord } from 'shared'
 import { api, problemText } from '../api'
 import { day, month, today, when } from '../lib/dates'
+import { UiButton, UiNotice, UiPageHeading } from '../ui'
 
 const props = defineProps<{ id: number; year?: string }>()
 const now = today()
@@ -45,13 +46,12 @@ const print = () => window.print()
 
 <template>
   <p class="no-print"><RouterLink :to="`/members/${id}`">← Back</RouterLink></p>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <div v-if="r" class="record">
-    <div class="heading">
-      <h1>{{ whole ? 'Scouting record' : 'Year in review' }}: {{ r.member.name }}</h1>
-      <select v-model.number="picked" class="no-print short" aria-label="Which dates"><option v-for="(c, i) in choices" :key="i" :value="i">{{ c.label }}</option></select>
-      <button type="button" class="no-print" @click="print">Print</button>
-    </div>
+    <UiPageHeading :title="`${whole ? 'Scouting record' : 'Year in review'}: ${r.member.name}`">
+      <select v-model.number="picked" class="ui-input no-print short" aria-label="Which dates"><option v-for="(c, i) in choices" :key="i" :value="i">{{ c.label }}</option></select>
+      <UiButton class="no-print" @click="print">Print</UiButton>
+    </UiPageHeading>
     <p class="quiet">{{ facts.join(' · ') }}</p>
 
     <div class="stat-row">

@@ -4,7 +4,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import { sql, type Kysely } from 'kysely'
 import { randomBytes } from 'node:crypto'
-import { BADGE_PICTURE_MAX_BYTES, BadgeDetail, BadgeSummary, Problem, TroopBadgeInput } from 'shared'
+import { BADGE_PICTURE_MAX_BYTES, BadgeDetail, BadgesHiddenInput, BadgeSummary, Problem, staff, TroopBadgeInput } from 'shared'
 import type { Database } from '../db.js'
 import { audit, sectionOf, signsOff } from '../rules.js'
 
@@ -25,14 +25,34 @@ export function badgeRoutes(db: Kysely<Database>): FastifyPluginAsync {
       oasSkill: b.oas_skill, oasStage: b.oas_stage, troopMade: b.troop_made, hasImage: !!b.has_image,
     })
 
-    app.get('/api/badges', { schema: { response: { 200: Type.Array(BadgeSummary) } } }, async (req) =>
-      (await summaryQuery().where(sql<boolean>`sections @> array[${sectionOf(req.me!)}::integer]`).orderBy('oas_skill').orderBy('oas_stage').orderBy('name').execute()).map(summary),
-    )
+    // The section's list. Scouter training (Wood Badge, type "Other") is not shown to youth and families,
+    // and neither is what the section has chosen to hide. ?hidden=true gives only the hidden ones, to those who may bring them back.
+    app.get('/api/badges', { schema: { querystring: Type.Object({ hidden: Type.Optional(Type.Boolean()) }), response: { 200: Type.Array(BadgeSummary), 403: Problem } } }, async (req, reply) => {
+      const section = sectionOf(req.me!)
+      const hidden = db.selectFrom('badge_hidden').select('badge_id').where('section_id', '=', section)
+      if (req.query.hidden && !signsOff(req.me!)) return reply.code(403).send({ error: 'not allowed' })
+      return (await summaryQuery().where(sql<boolean>`sections @> array[${section}::integer]`)
+        .where('id', req.query.hidden ? 'in' : 'not in', hidden)
+        .$if(!staff(req.me!.role), (q) => q.where((eb) => eb.or([eb('type', '<>', 'Other'), eb('troop_made', '=', true)])))
+        .orderBy('oas_skill').orderBy('oas_stage').orderBy('name').execute()).map(summary)
+    })
+    app.put('/api/badges/hidden', { schema: { body: BadgesHiddenInput, response: { 204: Type.Null(), 403: Problem } } }, async (req, reply) => {
+      const me = req.me!
+      if (!signsOff(me)) return reply.code(403).send({ error: 'not allowed' })
+      const section = sectionOf(me)
+      const ids = (await db.selectFrom('badge').select('id').where('id', 'in', req.body.ids).where(sql<boolean>`sections @> array[${section}::integer]`).execute()).map((b) => b.id)
+      if (ids.length) {
+        if (req.body.hidden) await db.insertInto('badge_hidden').values(ids.map((badge_id) => ({ section_id: section, badge_id }))).onConflict((oc) => oc.doNothing()).execute()
+        else await db.deleteFrom('badge_hidden').where('section_id', '=', section).where('badge_id', 'in', ids).execute()
+        await audit(db, me, req.body.hidden ? 'badges hidden from the section list' : 'badges shown on the section list again', { section, badges: ids.length })
+      }
+      return reply.code(204).send(null)
+    })
 
     app.get('/api/badges/:id', { schema: { params: Id, response: { 200: BadgeDetail, 404: Problem } } }, async (req, reply) => {
       // A retired troop badge is still there for whoever follows a link to it.
       const b = await db.selectFrom('badge').select([...SUMMARY, (eb) => eb('image', 'is not', null).as('has_image')]).select(['logic', 'purpose', 'notes', 'resources', 'retired']).where('id', '=', req.params.id).where((eb) => eb.or([eb('retired', '=', false), eb('troop_made', '=', true)])).executeTakeFirst()
-      if (!b) return reply.code(404).send({ error: 'no such badge' })
+      if (!b || (b.type === 'Other' && !b.troop_made && !staff(req.me!.role))) return reply.code(404).send({ error: 'no such badge' })
       const requirements = await db.selectFrom('requirement').select(['id', 'code', 'text', 'detail', 'counts', 'sub_logic', 'auto_logic'])
         .where('badge_id', '=', b.id).orderBy('position').execute()
       return {

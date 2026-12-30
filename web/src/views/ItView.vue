@@ -2,10 +2,14 @@
 // IT: how email and texts leave the tracker, and who really receives them.
 // One provider for both (Amazon, or Twilio with SendGrid for email), then a section for each channel.
 import { computed, onMounted, reactive, ref } from 'vue'
-import type { SendingAudience, SendingInput, SendingResult, SendingSetup } from 'shared'
+import { PERMISSION_LABELS, SCOUTER_CHOICES } from 'shared'
+import ItPayments from '../components/ItPayments.vue'
+import type { ReceiptReading, SendingAudience, SendingInput, SendingResult, SendingSetup } from 'shared'
 import { api, problemText } from '../api'
 import { useSession } from '../stores/session'
 import ItDocuments from '../components/ItDocuments.vue'
+import { UiButton, UiCheck, UiInput, UiNotice, UiPageHeading, UiSegmented, UiTag, ask, toast } from '../ui'
+import { saveBlob } from '../lib/download'
 
 const session = useSession()
 const setup = ref<SendingSetup | null>(null)
@@ -59,6 +63,7 @@ const save = () => run('save', async () => {
   for (const c of ['email', 'sms'] as const) addTo(c)
   take(await api.saveSending({ ...f, amazon: { ...f.amazon }, twilio: { ...f.twilio }, email: { ...f.email }, sms: { ...f.sms } }))
   saved.value = true
+  toast('Saved.')
   const s = setup.value!
   if (amazon.value) said.provider = s.amazon.hasSecret ? await api.checkSending('amazon') : null
   else {
@@ -81,102 +86,178 @@ const state = (channel: 'email' | 'sms') => {
   if (s[channel].audience === 'off' || !s.via[channel]) return 'Off'
   return `${s[channel].audience === 'pilot' ? `Pilot: ${s[channel].pilot.length}` : 'Everyone'} · ${NAMES[s.via[channel]]}`
 }
+// Bringing records in: each import has a page of its own, when this server has it switched on.
+const imports = ref<{ key: string; to: string; name: string; what: string; last: string | null; toDecide: number; daily?: 'on' | 'stopped' }[]>([])
+onMounted(async () => {
+  const [st, ms, sum] = await Promise.all([api.importState().catch(() => null), api.myScoutsState().catch(() => null), api.importsSummary().catch(() => null)])
+  imports.value = [
+    ...(st?.enabled ? [{ key: 'st', to: '/it/import', name: 'ScoutsTracker', what: 'Members, badges, events and files, one section at a time.', last: sum?.scoutsTrackerLoadedAt ?? null, toDecide: 0 }] : []),
+    ...(ms?.enabled ? [{ key: 'ms', to: '/it/myscouts', name: 'MyScouts', what: 'Membership numbers, registration and Scouter training.', last: sum?.myScoutsLoadedAt ?? null, toDecide: sum?.toDecide ?? 0, daily: ms.saved.some((l) => l.paused || l.lastOk === false) ? 'stopped' as const : ms.saved.length ? 'on' as const : undefined }] : []),
+  ]
+})
+const day = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { dateStyle: 'medium' })
+const AUDIENCE_OPTIONS = AUDIENCES.map(([value, label]) => ({ value, label }))
+const PROVIDERS = [{ value: 'amazon' as const, label: 'Amazon' }, { value: 'twilio' as const, label: 'Twilio' }]
+const exporting = ref(false)
+// What a Scouter (a leader who is not a Senior Scouter) may do.
+const scouter = ref<string[] | null>(null)
+onMounted(async () => { scouter.value = (await api.scouterLevel().catch(() => null))?.permissions ?? null })
+async function setScouter(p: string, on: boolean) {
+  const next = on ? [...scouter.value!, p] : scouter.value!.filter((x) => x !== p)
+  try { scouter.value = (await api.setScouterLevel(next)).permissions; toast('Saved.') } catch { toast('That did not save.') }
+}
+const receipts = ref<ReceiptReading | null>(null)
+onMounted(async () => { receipts.value = await api.receiptReading().catch(() => null) })
+async function setReceipts(on: boolean) { try { receipts.value = await api.setReceiptReading(on); toast(on ? 'Receipts will be read.' : 'Receipts will not be read.') } catch { toast('That did not save.') } }
+async function exportAll() {
+  const priv = session.may('private')
+  if (!(await ask({ title: 'Download every record?', body: priv ? 'The file will hold health and contact details of youth and their families. Keep it somewhere safe, and delete it when you are done.' : 'Health and contact details are left out, because you do not see them. The file still names every member: keep it somewhere safe.', yes: 'Download' }))) return
+  exporting.value = true
+  try { saveBlob(await api.file('it/export.zip'), `tracker-export-${new Date().toISOString().slice(0, 10)}.zip`) } catch (e) { problem.value = problemText(e) }
+  exporting.value = false
+}
 </script>
 
 <template>
-  <h1>IT setup</h1>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
-  <form v-if="setup" class="form" @submit.prevent="save">
-    <p v-if="setup.test" class="notice">This copy of the tracker is in test mode: it never sends anything, whatever is saved here.</p>
+  <UiPageHeading title="IT setup" />
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
 
-    <section class="it-card" aria-label="Provider">
-      <h2>Provider</h2>
-      <div class="segmented" role="radiogroup" aria-label="Provider">
-        <label :class="{ on: amazon }"><input v-model="f.provider" type="radio" value="amazon" />Amazon</label>
-        <label :class="{ on: !amazon }"><input v-model="f.provider" type="radio" value="twilio" />Twilio</label>
+  <section v-if="imports.length" class="panel" aria-label="Bring records in">
+    <h2>Bring records in</h2>
+    <div v-for="i in imports" :key="i.key" class="import-row">
+      <div class="about">
+        <strong>{{ i.name }}</strong>
+        <div class="quiet">{{ i.what }}</div>
+        <div class="status"><UiTag v-if="i.daily === 'stopped'" tone="problem">Daily update needs a look</UiTag><UiTag v-else-if="i.daily" tone="ok">Updates daily</UiTag><UiTag v-if="i.toDecide" tone="warn">{{ i.toDecide }} to decide</UiTag><span class="quiet">{{ i.last ? `Last loaded ${day(i.last)}` : 'Not loaded yet' }}</span></div>
       </div>
+      <UiButton variant="soft" :to="i.to" :aria-label="`Import from ${i.name}`">Import</UiButton>
+    </div>
+  </section>
+
+  <section class="panel" aria-label="Take records out">
+    <h2>Take records out</h2>
+    <div class="import-row">
+      <div class="about">
+        <strong>Whole-group export</strong>
+        <div class="quiet">Every record as spreadsheet files (CSV) in one ZIP: members, events, attendance, badges, money and the rest. Pictures, uploaded files and passwords are left out.</div>
+      </div>
+      <UiButton variant="soft" :busy="exporting" @click="exportAll">Download</UiButton>
+    </div>
+  </section>
+
+  <ItPayments />
+
+  <section v-if="scouter" class="panel" aria-label="Scouters">
+    <div class="panel-head"><h2>Scouters</h2></div>
+    <p class="quiet small">A Senior Scouter may do all of these. A Scouter sees the roster, takes attendance, arranges patrols, answers families, and may:</p>
+    <UiCheck v-for="p in SCOUTER_CHOICES" :key="p" :model-value="scouter.includes(p)" @update:model-value="setScouter(p, !!$event)">{{ PERMISSION_LABELS[p] }}</UiCheck>
+  </section>
+
+  <section v-if="receipts?.available" class="panel" aria-label="Receipts">
+    <div class="panel-head"><h2>Receipts</h2><UiTag :tone="receipts.on ? 'ok' : 'neutral'">{{ receipts.on ? 'On' : 'Off' }}</UiTag></div>
+    <UiCheck :model-value="receipts.on" @update:model-value="setReceipts(!!$event)">Read the amount, date and shop from a receipt's photo</UiCheck>
+    <p class="quiet small">The photo is read on the tracker's own server. What is read is a suggestion for the person to check.</p>
+  </section>
+
+  <form v-if="setup" @submit.prevent="save">
+    <UiNotice v-if="setup.test" tone="info">This copy of the tracker is in test mode: it never sends anything, whatever is saved here.</UiNotice>
+
+    <section class="panel" aria-label="Provider">
+      <h2>Provider</h2>
+      <UiSegmented v-model="f.provider" :options="PROVIDERS" label="Provider" />
       <template v-if="amazon">
-        <label>Access key ID<input v-model="f.amazon.accessKeyId" autocomplete="off" spellcheck="false" maxlength="60" /></label>
-        <label>Secret access key<input v-model="f.amazon.secret" type="password" autocomplete="new-password" maxlength="200" :placeholder="setup.amazon.hasSecret ? 'Saved' : ''" /></label>
-        <label>Region<input v-model="f.amazon.region" placeholder="us-east-2" autocomplete="off" spellcheck="false" maxlength="30" /></label>
+        <UiInput v-model="f.amazon.accessKeyId" label="Access key ID" :required="false" autocomplete="off" spellcheck="false" maxlength="60" />
+        <UiInput v-model="f.amazon.secret" label="Secret access key" type="password" :required="false" autocomplete="new-password" maxlength="200" :placeholder="setup.amazon.hasSecret ? 'Saved' : ''" />
+        <UiInput v-model="f.amazon.region" label="Region" :required="false" placeholder="us-east-2" autocomplete="off" spellcheck="false" maxlength="30" />
       </template>
       <template v-else>
-        <label>Twilio Account SID<input v-model="f.twilio.accountSid" placeholder="AC…" autocomplete="off" spellcheck="false" maxlength="60" /></label>
-        <label>Twilio API key SID<input v-model="f.twilio.apiKeySid" placeholder="SK… (optional)" autocomplete="off" spellcheck="false" maxlength="60" /></label>
-        <label>{{ f.twilio.apiKeySid ? 'Twilio API key secret' : 'Twilio Auth Token' }}<input v-model="f.twilio.secret" type="password" autocomplete="new-password" maxlength="200" :placeholder="setup.twilio.hasSecret ? 'Saved' : ''" /></label>
-        <label>SendGrid API key<input v-model="f.sendgridSecret" type="password" autocomplete="new-password" maxlength="200" :placeholder="setup.sendgrid.hasSecret ? 'Saved' : 'SG.…'" /></label>
+        <UiInput v-model="f.twilio.accountSid" label="Twilio Account SID" :required="false" placeholder="AC…" autocomplete="off" spellcheck="false" maxlength="60" />
+        <UiInput v-model="f.twilio.apiKeySid" label="Twilio API key SID" :required="false" placeholder="SK… (optional)" autocomplete="off" spellcheck="false" maxlength="60" />
+        <UiInput v-model="f.twilio.secret" :label="f.twilio.apiKeySid ? 'Twilio API key secret' : 'Twilio Auth Token'" type="password" :required="false" autocomplete="new-password" maxlength="200" :placeholder="setup.twilio.hasSecret ? 'Saved' : ''" />
+        <UiInput v-model="f.sendgridSecret" label="SendGrid API key" type="password" :required="false" autocomplete="new-password" maxlength="200" :placeholder="setup.sendgrid.hasSecret ? 'Saved' : 'SG.…'" />
       </template>
-      <p v-if="said.provider" :class="said.provider.ok ? 'good' : 'problem'" role="status">{{ said.provider.detail }}</p>
+      <UiNotice v-if="said.provider" :tone="said.provider.ok ? 'ok' : 'problem'">{{ said.provider.detail }}</UiNotice>
     </section>
 
-    <section class="it-card" aria-label="Email">
-      <h2>Email <span v-if="!setup.test" class="tag" :class="{ on: state('email') !== 'Off' }">{{ state('email') }}</span></h2>
-      <label>Send from<input v-model="f.email.fromEmail" type="email" autocomplete="off" maxlength="200" /></label>
-      <label>Shown as<input v-model="f.email.fromName" maxlength="100" /></label>
-      <label>Replies go to<input v-model="f.email.replyTo" type="email" autocomplete="off" maxlength="200" /></label>
-      <div class="segmented" role="radiogroup" aria-label="Who receives email">
-        <label v-for="[v, label] in AUDIENCES" :key="v" :class="{ on: f.email.audience === v }"><input v-model="f.email.audience" type="radio" :value="v" />{{ label }}</label>
-      </div>
+    <section class="panel" aria-label="Email">
+      <div class="panel-head"><h2>Email</h2><UiTag v-if="!setup.test" :tone="state('email') !== 'Off' ? 'ok' : 'neutral'">{{ state('email') }}</UiTag></div>
+      <UiInput v-model="f.email.fromEmail" label="Send from" type="email" :required="false" autocomplete="off" maxlength="200" />
+      <UiInput v-model="f.email.fromName" label="Shown as" :required="false" maxlength="100" />
+      <UiInput v-model="f.email.replyTo" label="Replies go to" type="email" :required="false" autocomplete="off" maxlength="200" />
+      <UiSegmented v-model="f.email.audience" :options="AUDIENCE_OPTIONS" label="Who receives email" />
       <div v-if="f.email.audience === 'pilot'" class="pilot">
-        <ul class="plain">
-          <li v-for="(p, i) in f.email.pilot" :key="p">{{ p }} <button type="button" class="link" :aria-label="`Remove ${p}`" @click="f.email.pilot.splice(i, 1)">Remove</button></li>
+        <ul class="people">
+          <li v-for="(p, i) in f.email.pilot" :key="p"><span>{{ p }}</span><UiButton variant="link" :aria-label="`Remove ${p}`" @click="f.email.pilot.splice(i, 1)">Remove</UiButton></li>
         </ul>
-        <div class="row">
-          <label class="grow">Add to the pilot list<input v-model="add.email" type="email" maxlength="200" @keydown.enter.prevent="addTo('email')" /></label>
-          <button type="button" class="soft" :disabled="!add.email.trim()" @click="addTo('email')">Add</button>
+        <div class="with-button">
+          <UiInput v-model="add.email" label="Add to the pilot list" type="email" :required="false" maxlength="200" @keydown.enter.prevent="addTo('email')" />
+          <UiButton variant="soft" :disabled="!add.email.trim()" @click="addTo('email')">Add</UiButton>
         </div>
       </div>
-      <div v-if="!setup.test && hasSecret" class="row try">
-        <label class="grow">Send one test email to<input v-model="tryTo.email" type="email" maxlength="200" /></label>
-        <button type="button" class="soft" :disabled="!!busy || !tryTo.email" @click="tryOne('email')">{{ busy === 'email' ? 'Sending…' : 'Send test' }}</button>
+      <div v-if="!setup.test && hasSecret" class="with-button">
+        <UiInput v-model="tryTo.email" label="Send one test email to" type="email" :required="false" maxlength="200" />
+        <UiButton variant="soft" :busy="busy === 'email'" :disabled="!!busy || !tryTo.email" @click="tryOne('email')">Send test</UiButton>
       </div>
-      <p v-if="said.email" :class="said.email.ok ? 'good' : 'problem'" role="status">{{ said.email.detail }}</p>
+      <UiNotice v-if="said.email" :tone="said.email.ok ? 'ok' : 'problem'">{{ said.email.detail }}</UiNotice>
     </section>
 
-    <section class="it-card" aria-label="Text messages">
-      <h2>Text messages <span v-if="!setup.test" class="tag" :class="{ on: state('sms') !== 'Off' }">{{ state('sms') }}</span></h2>
-      <label v-if="amazon">Send from<input v-model="f.amazon.smsFrom" placeholder="905-555-0123" autocomplete="off" maxlength="200" /></label>
-      <label v-else>Send from<input v-model="f.twilio.from" placeholder="905-555-0123 or MG…" autocomplete="off" maxlength="60" /></label>
-      <label v-if="amazon">Replies queue<input v-model="f.amazon.smsIn" placeholder="https://sqs…" autocomplete="off" maxlength="300" /></label>
-      <div class="segmented" role="radiogroup" aria-label="Who receives texts">
-        <label v-for="[v, label] in AUDIENCES" :key="v" :class="{ on: f.sms.audience === v }"><input v-model="f.sms.audience" type="radio" :value="v" />{{ label }}</label>
-      </div>
+    <section class="panel" aria-label="Text messages">
+      <div class="panel-head"><h2>Text messages</h2><UiTag v-if="!setup.test" :tone="state('sms') !== 'Off' ? 'ok' : 'neutral'">{{ state('sms') }}</UiTag></div>
+      <UiInput v-if="amazon" v-model="f.amazon.smsFrom" label="Send from" :required="false" placeholder="905-555-0123" autocomplete="off" maxlength="200" />
+      <UiInput v-else v-model="f.twilio.from" label="Send from" :required="false" placeholder="905-555-0123 or MG…" autocomplete="off" maxlength="60" />
+      <UiInput v-if="amazon" v-model="f.amazon.smsIn" label="Replies queue" :required="false" placeholder="https://sqs…" autocomplete="off" maxlength="300" />
+      <UiSegmented v-model="f.sms.audience" :options="AUDIENCE_OPTIONS" label="Who receives texts" />
       <div v-if="f.sms.audience === 'pilot'" class="pilot">
-        <ul class="plain">
-          <li v-for="(p, i) in f.sms.pilot" :key="p">{{ p }} <button type="button" class="link" :aria-label="`Remove ${p}`" @click="f.sms.pilot.splice(i, 1)">Remove</button></li>
+        <ul class="people">
+          <li v-for="(p, i) in f.sms.pilot" :key="p"><span>{{ p }}</span><UiButton variant="link" :aria-label="`Remove ${p}`" @click="f.sms.pilot.splice(i, 1)">Remove</UiButton></li>
         </ul>
-        <div class="row">
-          <label class="grow">Add to the pilot list<input v-model="add.sms" type="tel" placeholder="905-555-0123" maxlength="40" @keydown.enter.prevent="addTo('sms')" /></label>
-          <button type="button" class="soft" :disabled="!add.sms.trim()" @click="addTo('sms')">Add</button>
+        <div class="with-button">
+          <UiInput v-model="add.sms" label="Add to the pilot list" type="tel" :required="false" placeholder="905-555-0123" maxlength="40" @keydown.enter.prevent="addTo('sms')" />
+          <UiButton variant="soft" :disabled="!add.sms.trim()" @click="addTo('sms')">Add</UiButton>
         </div>
       </div>
-      <div v-if="!setup.test && hasSecret" class="row try">
-        <label class="grow">Send one test text to<input v-model="tryTo.sms" type="tel" placeholder="905-555-0123" maxlength="30" /></label>
-        <button type="button" class="soft" :disabled="!!busy || !tryTo.sms" @click="tryOne('sms')">{{ busy === 'sms' ? 'Sending…' : 'Send test' }}</button>
+      <div v-if="!setup.test && hasSecret" class="with-button">
+        <UiInput v-model="tryTo.sms" label="Send one test text to" type="tel" :required="false" placeholder="905-555-0123" maxlength="30" />
+        <UiButton variant="soft" :busy="busy === 'sms'" :disabled="!!busy || !tryTo.sms" @click="tryOne('sms')">Send test</UiButton>
       </div>
-      <p v-if="said.sms" :class="said.sms.ok ? 'good' : 'problem'" role="status">{{ said.sms.detail }}</p>
+      <UiNotice v-if="said.sms" :tone="said.sms.ok ? 'ok' : 'problem'">{{ said.sms.detail }}</UiNotice>
     </section>
 
-    <div class="row">
-      <button type="submit" :disabled="!!busy">{{ busy === 'save' ? 'Saving…' : 'Save and check' }}</button>
-      <span v-if="saved" class="good" role="status">Saved.</span>
-    </div>
+    <div class="save"><UiButton type="submit" :busy="busy === 'save'" :disabled="!!busy">Save and check</UiButton><span v-if="saved" class="quiet" role="status">Saved.</span></div>
 
-    <section class="it-card" aria-label="Sending now">
+    <section class="panel" aria-label="Sending now">
       <h2>Sending now</h2>
       <p>{{ setup.waiting ? `${setup.waiting} waiting to go.` : 'Nothing is waiting to go.' }}</p>
-      <div v-if="setup.held" class="row">
+      <div v-if="setup.held" class="held">
         <span>{{ setup.held }} held for the pilot this week.</span>
-        <button type="button" class="soft" :disabled="!!busy" @click="release">Send them now</button>
+        <UiButton variant="soft" :disabled="!!busy" @click="release">Send them now</UiButton>
       </div>
       <template v-if="setup.failures.length">
         <h3>Could not be sent</h3>
-        <ul class="plain">
-          <li v-for="(x, i) in setup.failures" :key="i"><strong>{{ x.channel === 'sms' ? 'Text' : 'Email' }}</strong> for {{ x.to }}, {{ when(x.at) }}<div class="quiet small">{{ x.error }}</div></li>
+        <ul class="people failures">
+          <li v-for="(x, i) in setup.failures" :key="i"><div><strong>{{ x.channel === 'sms' ? 'Text' : 'Email' }}</strong> for {{ x.to }}, {{ when(x.at) }}<div class="quiet small">{{ x.error }}</div></div></li>
         </ul>
-        <button type="button" class="soft" :disabled="!!busy" @click="retry">Try these again</button>
+        <UiButton variant="soft" :disabled="!!busy" @click="retry">Try these again</UiButton>
       </template>
     </section>
   </form>
   <ItDocuments v-if="setup" />
 </template>
+
+<style scoped>
+.panel { max-width: 40rem; margin: var(--space-4) 0; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.panel h2 { margin: 0 0 var(--space-2); }
+form > .ui-notice { max-width: 40rem; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.import-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--line); }
+.import-row:last-child { padding-bottom: 0; }
+.about { min-width: 0; }
+.status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-1); font-size: var(--text-small); }
+.with-button { display: flex; align-items: end; gap: var(--space-3); }
+.with-button > :first-child { flex: 1; min-width: 0; }
+.with-button > .ui-button { margin-bottom: var(--space-3); }
+.people { list-style: none; padding: 0; margin: var(--space-2) 0; }
+.people li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-1) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.save { display: flex; align-items: center; gap: var(--space-3); max-width: 40rem; }
+.held { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); }
+</style>

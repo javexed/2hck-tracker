@@ -71,7 +71,7 @@ describe('badge routes', () => {
 describe('troop badges', () => {
   it('are added and changed by leaders who sign off badges, and count like any other', async () => {
     await t.person('maker@example.com', 'leader', ['basic', 'badges'])
-    await t.person('plain2@example.com', 'leader', ['basic'])
+    await t.person('plain2@example.com', 'committee', ['basic'])
     const input = { name: ' Knot Master ', purpose: 'Six knots, tied blind.', requirements: [{ text: 'Reef knot' }, { text: 'Bowline' }] }
     expect((await t.as('plain2@example.com', 'POST', '/api/badges', input)).statusCode).toBe(403)
     const id = (await t.as('maker@example.com', 'POST', '/api/badges', input)).json().id as string
@@ -98,5 +98,23 @@ describe('troop badges', () => {
     expect((await t.as('maker@example.com', 'PUT', `/api/badges/${id}`, { name: 'Knot Master', purpose: '', retired: true, requirements: after.requirements.map((r: { id: string; text: string }) => ({ id: r.id, text: r.text })) })).statusCode).toBe(200)
     expect((await t.as('maker@example.com', 'GET', '/api/badges')).json().some((b: { id: string }) => b.id === id)).toBe(false)
     expect((await t.as('maker@example.com', 'GET', `/api/badges/${id}`)).json().retired).toBe(true)
+  })
+})
+
+describe('Scouter training', () => {
+  it('is left off the list for families and youth, and shown to leaders; a troop\'s own badge of that type is for everyone', async () => {
+    await t.person('scout@example.com', 'youth')
+    await t.person('scouter@example.com', 'leader')
+    await t.db.insertInto('badge').values([
+      { id: 'woodbadge1', name: 'Wood Badge I', short_name: 'Wood Badge I', type: 'Other' },
+      { id: 'troopspirit', name: 'Troop Spirit', short_name: 'Spirit', type: 'Other', troop_made: true },
+    ]).execute()
+    const ids = async (who: string) => (await t.as(who, 'GET', '/api/badges')).json().map((b: { id: string }) => b.id)
+    for (const who of ['parent@example.com', 'scout@example.com']) {
+      expect(await ids(who)).toContain('troopspirit')
+      expect(await ids(who)).toContain('campingskills3')
+      expect(await ids(who)).not.toContain('woodbadge1')
+    }
+    expect(await ids('scouter@example.com')).toEqual(expect.arrayContaining(['woodbadge1', 'troopspirit', 'campingskills3']))
   })
 })

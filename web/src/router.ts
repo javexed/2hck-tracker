@@ -1,3 +1,4 @@
+import { stale, watchVersion } from './lib/version'
 import { createRouter, createWebHistory } from 'vue-router'
 
 export const router = createRouter({
@@ -29,13 +30,21 @@ export const router = createRouter({
     { path: '/qualifications', name: 'qualifications', component: () => import('./views/QualificationsView.vue') },
     { path: '/group', name: 'group', component: () => import('./views/GroupView.vue') },
     { path: '/incidents', name: 'incidents', component: () => import('./views/IncidentsView.vue') },
-    { path: '/inventory', name: 'inventory', component: () => import('./views/InventoryView.vue') },
+    { path: '/inventory', name: 'inventory', component: () => import('./views/InventoryPageView.vue') },
     { path: '/members/:id(\\d+)/receipt', name: 'receipt', component: () => import('./views/ReceiptView.vue'), props: (r) => ({ id: Number(r.params.id), from: String(r.query.from ?? ''), to: String(r.query.to ?? '') }) },
     { path: '/members/:id(\\d+)/record', name: 'member-record', component: () => import('./views/MemberRecordView.vue'), props: (r) => ({ id: Number(r.params.id), year: String(r.query.year ?? '') }) },
     { path: '/design', name: 'design', component: () => import('./views/DesignView.vue') },
-    { path: '/records', name: 'records', component: () => import('./views/RecordsView.vue') },
+    { path: '/try', name: 'try', component: () => import('./views/TryView.vue') },
+    { path: '/papers', name: 'papers', component: () => import('./views/RecordsView.vue') },
+    { path: '/records', redirect: '/papers' },
     { path: '/rollover', name: 'rollover', component: () => import('./views/RollOverView.vue') },
-    { path: '/reports/season', name: 'season', component: () => import('./views/SeasonView.vue') },
+    { path: '/reports/readiness', redirect: '/qualifications' },
+    { path: '/reports/season', redirect: '/reports' },
+    { path: '/events/:id(\\d+)/door', name: 'door', component: () => import('./views/DoorView.vue'), props: (r) => ({ id: Number(r.params.id) }) },
+    { path: '/changelog', name: 'changelog', component: () => import('./views/ChangeLogView.vue') },
+    { path: '/planning', name: 'planning', component: () => import('./views/PlanningView.vue') },
+    { path: '/books', name: 'books', component: () => import('./views/BooksView.vue') },
+    { path: '/waitlist', name: 'waitlist', component: () => import('./views/WaitlistView.vue') },
     { path: '/reports', name: 'reports', component: () => import('./views/ReportsView.vue') },
     { path: '/fees', name: 'fees', component: () => import('./views/FeesView.vue') },
     { path: '/messages', name: 'messages', component: () => import('./views/MessagesView.vue') },
@@ -43,6 +52,8 @@ export const router = createRouter({
     { path: '/messages/:id(\\d+)', name: 'message', component: () => import('./views/MessageView.vue'), props: (r) => ({ id: Number(r.params.id) }) },
     { path: '/test-centre', name: 'test-centre', component: () => import('./views/TestCentreView.vue') },
     { path: '/it', name: 'it', component: () => import('./views/ItView.vue') },
+    { path: '/it/import', name: 'it-import', component: () => import('./views/ImportView.vue') },
+    { path: '/it/myscouts', name: 'it-myscouts', component: () => import('./views/MyScoutsImportView.vue') },
     { path: '/people', name: 'people', component: () => import('./views/PeopleView.vue') },
     { path: '/inbox', name: 'inbox', component: () => import('./views/InboxView.vue') },
     { path: '/inbox/:id(\\d+)', name: 'thread', component: () => import('./views/ThreadView.vue'), props: (r) => ({ id: Number(r.params.id) }) },
@@ -62,6 +73,14 @@ router.onError((error, to) => {
   window.location.assign(to.fullPath)
 })
 router.afterEach(() => sessionStorage.removeItem('tracker.reloadedFor'))
+// A newer build is out: the next page opened is loaded from the server, so nobody has to reload by hand.
+router.beforeEach((to, from) => {
+  // Only on going to another page: a change of tab or filter within one keeps what was typed there.
+  if (!stale.value || !from.name || to.path === from.path) return true
+  window.location.assign(to.fullPath)
+  return false
+})
+watchVersion()
 
 // Shown inside the studio's frame: tell it which page this is (the address only). Only a page of this same site is told.
 if (window.parent !== window) router.afterEach((to) => window.parent.postMessage({ type: 'tracker-page', path: to.fullPath }, window.location.origin))

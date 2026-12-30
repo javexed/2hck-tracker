@@ -4,7 +4,7 @@ import type { FastifyPluginAsync } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import type { Kysely } from 'kysely'
-import { HeldInput, Problem, Qualifications, QualificationTypeInput, type Me } from 'shared'
+import { HeldInput, Problem, Qualifications, QualificationTypeInput, Readiness, type Me } from 'shared'
 import type { Database } from '../db.js'
 import { audit, decidesForms, inSection, sectionOf, seesRoster } from '../rules.js'
 
@@ -38,6 +38,38 @@ export function qualificationRoutes(db: Kysely<Database>): FastifyPluginAsync {
     app.get('/api/qualifications', { schema: { response: { 200: Qualifications, 403: Problem } } }, async (req, reply) => {
       if (!looks(req.me!)) return reply.code(403).send(no)
       return all(req.me!)
+    })
+
+    app.get('/api/reports/readiness', { schema: { response: { 200: Readiness, 403: Problem } } }, async (req, reply) => {
+      const me = req.me!
+      if (!looks(me)) return reply.code(403).send(no)
+      // A group with several sections may have the same qualification once for each: they count as one.
+      const types = await db.selectFrom('qualification').select(['id', 'short', 'name']).where('required', '=', true).where('retired', '=', false).orderBy('name').execute()
+      const required = [...new Map(types.map((t) => [(t.short || t.name).toLowerCase(), { short: t.short, name: t.name, ids: types.filter((x) => (x.short || x.name).toLowerCase() === (t.short || t.name).toLowerCase()).map((x) => x.id) }])).values()]
+      const people = await db.selectFrom('member').select(['id', 'first_name', 'last_name', 'registration_status', 'registration_seen_on'])
+        .where(inSection(db, sectionOf(me))).where('kind', '=', 'leader').where('status', '=', 'active').orderBy('last_name').orderBy('first_name').execute()
+      const held = people.length && types.length ? await db.selectFrom('member_qualification').select(['member_id', 'qualification_id', 'expires_on'])
+        .where('member_id', 'in', people.map((p) => p.id)).where('qualification_id', 'in', types.map((t) => t.id)).execute() : []
+      const day = (d: Date) => d.toISOString().slice(0, 10)
+      const today = day(new Date()), soon = day(new Date(Date.now() + 60 * 86400_000))
+      return {
+        required: required.map(({ short, name }) => ({ short, name })),
+        people: people.map((p) => {
+          const items = required.map((r) => {
+            const mine = held.filter((h) => h.member_id === p.id && r.ids.includes(h.qualification_id))
+            if (!mine.length) return { state: 'missing' as const, expiresOn: null }
+            // One that does not run out, else the latest date.
+            const expiresOn = mine.some((h) => !h.expires_on) ? null : mine.map((h) => h.expires_on!).sort().at(-1)!
+            return { state: !expiresOn || expiresOn > soon ? 'ok' as const : expiresOn >= today ? 'soon' as const : 'expired' as const, expiresOn }
+          })
+          const registered = !p.registration_seen_on || /^active$/i.test(p.registration_status ?? '')
+          return {
+            memberId: p.id, name: `${p.first_name} ${p.last_name}`.trim(),
+            registration: p.registration_seen_on ? { status: p.registration_status ?? '', seenOn: p.registration_seen_on } : null,
+            items, ready: registered && items.every((i) => i.state === 'ok' || i.state === 'soon'),
+          }
+        }),
+      }
     })
 
     const columns = (b: QualificationTypeInput) => ({ name: b.name.trim(), short: b.short.trim(), category: b.category.trim(), term_years: b.termYears, required: b.required, retired: b.retired })

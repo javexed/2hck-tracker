@@ -2,6 +2,7 @@
 // A member's photo, with a way to add or change it for those who may. The picture is made small here before it is sent.
 import { ref } from 'vue'
 import { api, problemText } from '../api'
+import { UiButton, UiNotice, ask } from '../ui'
 
 const props = defineProps<{ memberId: number; has: boolean; mayChange: boolean }>()
 const has = ref(props.has)
@@ -33,7 +34,7 @@ async function choose(ev: Event) {
   if (picker.value) picker.value.value = ''
 }
 async function remove() {
-  if (!confirm('Remove the photo?')) return
+  if (!(await ask({ title: 'Remove the photo?', yes: 'Remove', danger: true }))) return
   await api.removePhoto(props.memberId).catch((e) => (problem.value = problemText(e)))
   has.value = false
 }
@@ -43,10 +44,10 @@ async function remove() {
   <div v-if="has || mayChange" class="member-photo">
     <img v-if="has" :src="`/api/members/${memberId}/photo?v=${stamp}`" alt="" width="72" height="72" />
     <div v-if="mayChange" class="no-print">
-      <button type="button" class="link" @click="picker?.click()">{{ has ? 'Change photo' : 'Add a photo' }}</button>
-      <button v-if="has" type="button" class="link" @click="remove">Remove</button>
+      <UiButton variant="link" @click="picker?.click()">{{ has ? 'Change photo' : 'Add a photo' }}</UiButton>
+      <UiButton v-if="has" variant="link" @click="remove">Remove</UiButton>
       <input ref="picker" type="file" accept="image/*" hidden @change="choose" />
     </div>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   </div>
 </template>

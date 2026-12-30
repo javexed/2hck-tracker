@@ -7,7 +7,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import type { Kysely } from 'kysely'
 import { Home, type Me } from 'shared'
 import type { Database } from '../db.js'
-import { decidesForms, eventSections, inSection, onCalendars, ownMemberIds, rosterSections, schedules, sectionOf, seesRoster, sendsMessages, signsOff } from '../rules.js'
+import { decidesForms, eventSections, inSection, onCalendars, ownMemberIds, rosterSections, schedules, sectionOf, seesLeaderEvents, seesRoster, answersFamilies, signsOff } from '../rules.js'
 import { charges, handlesMoney } from './fees.js'
 import { threadsFor } from './inbox.js'
 import { lapsing } from './group.js'
@@ -28,7 +28,7 @@ export function homeRoutes(db: Kysely<Database>): FastifyPluginAsync {
       const nameOf = new Map(youth.map((y) => [y.id, y.first_name]))
       const now = new Date()
       const soon = await db.selectFrom('event').selectAll().where((eb) => eb.or([eb('ends_at', '>', now), eb.and([eb('ends_at', 'is', null), eb('starts_at', '>', now)])]))
-        .where('status', '<>', 'cancelled').where('leaders_only', '=', false).where(onCalendars([...new Set([...eventSections(me), ...youth.map((y) => y.section_id)])])).orderBy('starts_at').limit(40).execute()
+        .where('status', '<>', 'cancelled').where('leaders_only', '=', false).where('adults_only', '=', false).where(onCalendars([...new Set([...eventSections(me), ...youth.map((y) => y.section_id)])])).orderBy('starts_at').limit(40).execute()
       const eventIds = soon.map((e) => e.id)
       const signups = ids.length && eventIds.length ? await db.selectFrom('event_signup').select(['event_id', 'member_id', 'answer']).where('event_id', 'in', eventIds).where('member_id', 'in', ids).execute() : []
       const answer = (e: number, m: number) => signups.find((s) => s.event_id === e && s.member_id === m)?.answer ?? null
@@ -88,7 +88,13 @@ export function homeRoutes(db: Kysely<Database>): FastifyPluginAsync {
             .orderBy('event.starts_at', 'desc').limit(6).execute())
             .filter((r) => nameOf.has(r.member_id)).map((r) => ({ eventId: r.id, title: r.title, startsAt: r.starts_at.toISOString(), memberId: r.member_id, firstName: nameOf.get(r.member_id)! }))
         : []
-      return { answers, consents, confirm, owing, upcoming, reviews }
+      // A parent's own youth, to show how each is getting on. A youth sees their own on the same page already.
+      const sections = me.role !== 'youth' && youth.length ? await db.selectFrom('section').select(['id', 'key', 'name']).execute() : []
+      const children = me.role === 'youth' ? [] : youth.map((y) => {
+        const s = sections.find((x) => x.id === y.section_id)
+        return { memberId: y.id, firstName: y.first_name, section: s?.name ?? '', sectionKey: s?.key ?? '' }
+      })
+      return { answers, consents, confirm, owing, upcoming, reviews, children }
     }
 
     /** Who owes what, over everyone: worked out once for a page, however many sections ask. */
@@ -183,7 +189,7 @@ export function homeRoutes(db: Kysely<Database>): FastifyPluginAsync {
       const now = new Date()
       const { review, events, owing } = await sectionWork(me, totals)
 
-      const inbox = sendsMessages(me) ? (await threadsFor(db, me)).filter((t) => t.status === 'waiting' && t.started_by_email !== me.email).map((t) => ({ id: t.id, subject: t.subject, from: t.started_by_name })) : null
+      const inbox = answersFamilies(me) ? (await threadsFor(db, me)).filter((t) => t.status === 'waiting' && t.started_by_email !== me.email).map((t) => ({ id: t.id, subject: t.subject, from: t.started_by_name })) : null
 
       const approve = decidesForms(me)
         ? (await db.selectFrom('activity_form').innerJoin('event', 'event.id', 'activity_form.event_id').select(['event.id', 'event.title', 'event.starts_at'])
@@ -206,12 +212,55 @@ export function homeRoutes(db: Kysely<Database>): FastifyPluginAsync {
       return { review, events, inbox, owing, approve, group }
     }
 
+    /**
+     * Sign-up sheets with places the person or their youth could still take, and events for adults they have
+     * not answered for. An adult with no record of their own yet (a parent) counts as one who could.
+     */
+    async function asked(me: Me) {
+      const own = [...(await ownMemberIds(db, me))]
+      const mine = own.length ? await db.selectFrom('member').select(['id', 'kind', 'section_id']).where('id', 'in', own).where('status', '=', 'active').execute() : []
+      const adult = me.role !== 'youth'
+      const youth = mine.filter((m) => m.kind === 'youth')
+      const adults = mine.filter((m) => m.kind !== 'youth')
+      const now = new Date()
+      let q = db.selectFrom('event').select(['id', 'title', 'starts_at', 'ends_at', 'all_day', 'location', 'leaders_only', 'adults_only', 'sections', 'signups_open'])
+        .where((eb) => eb.or([eb('ends_at', '>', now), eb.and([eb('ends_at', 'is', null), eb('starts_at', '>', now)])])).where('starts_at', '<', new Date(now.getTime() + 60 * 86400000))
+        .where('status', '<>', 'cancelled').where('no_attendance', '=', false).where(onCalendars([...new Set([...eventSections(me), ...youth.map((y) => y.section_id)])]))
+      if (!seesLeaderEvents(me)) q = q.where('leaders_only', '=', false)
+      if (!adult) q = q.where('adults_only', '=', false)
+      const events = await q.orderBy('starts_at').limit(60).execute()
+      if (!events.length) return { sheets: [], adultEvents: [] }
+      const ids = events.map((e) => e.id)
+      const answers = mine.length ? await db.selectFrom('event_signup').select(['event_id', 'member_id', 'answer']).where('event_id', 'in', ids).where('member_id', 'in', mine.map((m) => m.id)).execute() : []
+      const said = (event: number, member: number) => answers.find((a) => a.event_id === event && a.member_id === member)?.answer
+      const shifts = await db.selectFrom('event_shift').select(['id', 'event_id', 'title', 'wanted', 'audience']).where('event_id', 'in', ids).where('wanted', '>', 0).orderBy('starts_at').orderBy('id').execute()
+      const on = shifts.length ? await db.selectFrom('event_shift_signup').select(['shift_id', 'member_id']).where('shift_id', 'in', shifts.map((s) => s.id)).execute() : []
+      const sheets = []
+      for (const e of events) {
+        const theirs = shifts.filter((s) => s.event_id === e.id)
+        if (!theirs.length) continue
+        // Those of the family who could take a place: not a youth at an adults' event, and nobody who said no.
+        const noYouth = e.leaders_only || e.adults_only
+        const couldYouth = !noYouth && youth.some((y) => e.sections.includes(y.section_id) && said(e.id, y.id) !== 'no')
+        const couldAdult = adult && (adults.length ? adults.some((a) => said(e.id, a.id) !== 'no') : !e.leaders_only)
+        if (theirs.some((s) => on.some((o) => o.shift_id === s.id && mine.some((m) => m.id === o.member_id)))) continue
+        const open = theirs.map((s) => ({ title: s.title, left: s.wanted - on.filter((o) => o.shift_id === s.id).length, audience: s.audience }))
+          .filter((s) => s.left > 0 && ((s.audience !== 'adults' && couldYouth) || (s.audience !== 'youth' && couldAdult)))
+        if (open.length) sheets.push({ eventId: e.id, title: e.title, startsAt: e.starts_at.toISOString(), open: open.length, first: open.slice(0, 3).map((s) => ({ title: s.title, left: s.left })) })
+      }
+      const adultEvents = adult
+        ? events.filter((e) => e.adults_only && e.signups_open && (adults.length ? adults.some((a) => !said(e.id, a.id)) : true))
+            .map((e) => ({ eventId: e.id, title: e.title, startsAt: e.starts_at.toISOString(), endsAt: e.ends_at?.toISOString() ?? null, allDay: e.all_day, location: e.location }))
+        : []
+      return { sheets: sheets.slice(0, 5), adultEvents: adultEvents.slice(0, 5) }
+    }
+
     app.get('/api/home', { schema: { response: { 200: Home } } }, async (req) => {
       const me = req.me!
-      const replies = seesRoster(me) && sendsMessages(me) ? [] : (await threadsFor(db, me)).filter((t) => t.status === 'answered').map((t) => ({ id: t.id, subject: t.subject }))
+      const replies = seesRoster(me) && answersFamilies(me) ? [] : (await threadsFor(db, me)).filter((t) => t.status === 'answered').map((t) => ({ id: t.id, subject: t.subject }))
       const totals = balances()
       const mine = await team(me, totals)
-      return { ...(await family(me)), replies, proposals: await proposalsFor(db, me), team: mine, elsewhere: mine ? await elsewhere(me, totals, new Set(mine.events?.map((e) => e.eventId))) : [] }
+      return { ...(await family(me)), ...(await asked(me)), replies, proposals: await proposalsFor(db, me), team: mine, elsewhere: mine ? await elsewhere(me, totals, new Set(mine.events?.map((e) => e.eventId))) : [] }
     })
   }
 }

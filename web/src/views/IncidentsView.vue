@@ -3,7 +3,9 @@
 import { onMounted, reactive, ref } from 'vue'
 import { INCIDENT_KINDS, INCIDENT_LABELS, type EventSummary, type IncidentInput, type Incidents } from 'shared'
 import { api, problemText } from '../api'
+import { saveBlob } from '../lib/download'
 import { day, today } from '../lib/dates'
+import { UiButton, UiField, UiInput, UiNotice, UiPageHeading, UiTag, UiTextarea } from '../ui'
 
 const data = ref<Incidents | null>(null)
 const events = ref<EventSummary[]>([])
@@ -41,43 +43,42 @@ async function save() {
     adding.value = false
   }
 }
+async function report(id: number) {
+  try { saveBlob(await api.file(`incidents/${id}/report.pdf`), `incident-report-${id}.pdf`) } catch (e) { problem.value = problemText(e) }
+}
 </script>
 
 <template>
-  <div class="heading">
-    <h1>Incidents</h1>
-    <button v-if="data?.may.record && !adding" type="button" @click="adding = true">Record an incident</button>
-  </div>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiPageHeading title="Incidents">
+    <UiButton v-if="data?.may.record && !adding" @click="adding = true">Record an incident</UiButton>
+  </UiPageHeading>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <form v-if="adding" class="card" @submit.prevent="save">
     <div class="row">
-      <label>Date<input v-model="f.happenedOn" type="date" required /></label>
-      <label>Kind
-        <select v-model="f.kind"><option v-for="k in INCIDENT_KINDS" :key="k" :value="k">{{ INCIDENT_LABELS[k] }}</option></select>
-      </label>
-      <label class="grow">At
-        <select v-model.number="f.eventId"><option :value="null">Not at an event</option><option v-for="e in events" :key="e.id" :value="e.id">{{ day(e.startsAt) }} · {{ e.title }}</option></select>
-      </label>
+      <UiInput v-model="f.happenedOn" type="date" required label="Date" />
+      <UiField v-slot="fl" label="Kind"><select :id="fl.id" class="ui-input" v-model="f.kind"><option v-for="k in INCIDENT_KINDS" :key="k" :value="k">{{ INCIDENT_LABELS[k] }}</option></select></UiField>
+      <UiField v-slot="fl" label="At"><select :id="fl.id" class="ui-input" v-model.number="f.eventId"><option :value="null">Not at an event</option><option v-for="e in events" :key="e.id" :value="e.id">{{ day(e.startsAt) }} · {{ e.title }}</option></select></UiField>
     </div>
-    <label>In a few words<input v-model="f.title" required maxlength="150" /></label>
-    <label>What happened<textarea v-model="f.what" rows="5" required maxlength="10000"></textarea></label>
-    <label>What was done<textarea v-model="f.action" rows="3" maxlength="10000"></textarea></label>
+    <UiInput v-model="f.title" required maxlength="150" label="In a few words" />
+    <UiTextarea v-model="f.what" :rows="5" required maxlength="10000" label="What happened" />
+    <UiTextarea v-model="f.action" :rows="3" maxlength="10000" label="What was done" :required="false" />
     <div class="row">
-      <button type="submit" :disabled="busy">Save</button>
-      <button type="button" class="soft" @click="adding = false">Cancel</button>
+      <UiButton type="submit" :disabled="busy">Save</UiButton>
+      <UiButton variant="soft" @click="adding = false">Cancel</UiButton>
     </div>
   </form>
   <template v-if="data">
     <p v-if="!data.incidents.length" class="quiet">None recorded.</p>
     <article v-for="i in data.incidents" :key="i.id" class="card incident">
-      <h2>{{ i.title }} <span class="tag" :class="{ late: !i.reviewedAt }">{{ i.reviewedAt ? 'Reviewed' : 'To review' }}</span></h2>
+      <h2>{{ i.title }} <UiTag :tone="!i.reviewedAt ? 'problem' : 'neutral'">{{ i.reviewedAt ? 'Reviewed' : 'To review' }}</UiTag></h2>
       <div class="quiet">{{ day(i.happenedOn) }} · {{ INCIDENT_LABELS[i.kind] }}<template v-if="i.eventTitle"> · {{ i.eventTitle }}</template> · recorded by {{ i.reportedBy }}</div>
       <p class="pre">{{ i.what }}</p>
       <p v-if="i.action" class="pre"><strong>What was done:</strong> {{ i.action }}</p>
+      <div v-if="data.may.report" class="row no-print"><UiButton variant="soft" :disabled="busy" @click="report(i.id)">Report (PDF)</UiButton></div>
       <p v-if="i.reviewedAt" class="quiet">Reviewed by {{ i.reviewedBy }}, {{ day(i.reviewedAt) }}<template v-if="i.reviewNote">: {{ i.reviewNote }}</template></p>
       <form v-else-if="data.may.review" class="row" @submit.prevent="run(() => api.reviewIncident(i.id, notes[i.id] ?? ''))">
-        <label class="grow">Note<input v-model="notes[i.id]" maxlength="5000" /></label>
-        <button type="submit" :disabled="busy">Mark reviewed</button>
+        <UiInput v-model="notes[i.id]" maxlength="5000" label="Note" :required="false" />
+        <UiButton type="submit" :disabled="busy">Mark reviewed</UiButton>
       </form>
     </article>
   </template>

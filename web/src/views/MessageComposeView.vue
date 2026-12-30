@@ -6,6 +6,7 @@ import { api, problemText } from '../api'
 import { day, when } from '../lib/dates'
 import { useSession } from '../stores/session'
 import { toast } from '../lib/toast'
+import { UiButton, UiField, UiInput, UiNotice, UiPageHeading, UiTextarea, ask } from '../ui'
 
 const session = useSession()
 // The commissioner and the committee write to Scouters only.
@@ -24,9 +25,9 @@ const patrols = ref<Patrol[]>([])
 const lists = ref<MemberList[]>([])
 const templates = ref<MessageTemplate[]>([])
 const template = ref(0)
-function useTemplate() {
+async function useTemplate() {
   const t = templates.value.find((x) => x.id === template.value)
-  if (t && (!(f.subject || f.body) || confirm('Replace what is written with the template?'))) Object.assign(f, { subject: t.subject, body: t.body, smsText: t.smsText })
+  if (t && (!(f.subject || f.body) || (await ask({ title: 'Replace what is written with the template?', yes: 'Replace' })))) Object.assign(f, { subject: t.subject, body: t.body, smsText: t.smsText })
 }
 async function keepTemplate() {
   const name = prompt('Name for this template', templates.value.find((x) => x.id === template.value)?.name ?? f.subject)?.trim()
@@ -40,7 +41,7 @@ async function keepTemplate() {
 }
 async function dropTemplate() {
   const t = templates.value.find((x) => x.id === template.value)
-  if (!t || !confirm(`Remove the template ${t.name}?`)) return
+  if (!t || !(await ask({ title: `Remove the template ${t.name}?`, yes: 'Remove', danger: true }))) return
   templates.value = await api.removeTemplate(t.id)
   template.value = 0
 }
@@ -61,7 +62,7 @@ function editList() {
 }
 async function dropList() {
   const l = lists.value.find((x) => x.id === f.listId)
-  if (!l || !confirm(`Remove the list ${l.name}?`)) return
+  if (!l || !(await ask({ title: `Remove the list ${l.name}?`, yes: 'Remove', danger: true }))) return
   lists.value = await api.removeList(l.id)
   f.listId = 0
 }
@@ -112,6 +113,7 @@ const audience = computed<Audience>(() => ({
 watch(() => [f.kind, f.patrolId, f.eventId, f.listId], () => { f.exceptIds = [] })
 // An invitation to a leaders-only event is not for youth: they are not offered, and any already ticked are dropped.
 const adultsOnly = computed(() => !!events.value.find((e) => e.id === f.inviteId)?.leadersOnly)
+// An event for adults asks each adult for themself, so an invitation that asks about youth does not fit it.
 const pickable = computed(() => (adultsOnly.value ? members.value.filter((m) => m.kind !== 'youth') : members.value))
 watch(adultsOnly, (on) => { if (on) f.memberIds = f.memberIds.filter((id) => pickable.value.some((m) => m.id === id)) })
 // An invitation starts with words already written, for the email and for the text: whatever is still empty is filled in.
@@ -142,7 +144,7 @@ async function send() {
   const mails = f.channels === 'sms' ? '' : `${preview.value.emails} ${preview.value.emails === 1 ? 'email' : 'emails'}`
   const txts = f.channels !== 'email' && (f.smsText.trim() || f.inviteId) && texts.value ? `${texts.value} ${texts.value === 1 ? 'text' : 'texts'}` : ''
   const what = [mails, txts].filter(Boolean).join(' and ')
-  if (!confirm(test.value ? `Send ${what} to ${preview.value.label}? Test mode: they go to the Test centre, not to anyone.` : sending.value ? `Send ${what} to ${preview.value.label}?` : `Save this message? Sending is off, so nothing goes out (${what} would).`)) return
+  if (!(await ask(test.value ? { title: `Send ${what} to ${preview.value.label}?`, body: 'Test mode: they go to the Test centre, not to anyone.', yes: 'Send' } : sending.value ? { title: `Send ${what} to ${preview.value.label}?`, yes: 'Send' } : { title: 'Save this message?', body: `Sending is off, so nothing goes out (${what} would).`, yes: 'Save' }))) return
   busy.value = true
   problem.value = ''
   try {
@@ -158,90 +160,78 @@ async function send() {
 </script>
 
 <template>
-  <p><RouterLink to="/messages">← Messages</RouterLink></p>
+  <RouterLink to="/messages" class="ui-back">← Messages</RouterLink>
   <form class="form" @submit.prevent="send">
-    <h1>New message{{ session.inSection }}</h1>
-    <p v-if="test" class="notice">Test mode: the emails and texts go to the <RouterLink to="/test-centre">Test centre</RouterLink>, not to anyone.</p>
-    <p v-else-if="!sending" class="notice">Sending is not switched on yet. The message is saved so you can see what would go out.</p>
-    <p v-else-if="off.sms" class="notice">Texts are not switched on yet: only the email goes out.</p>
-    <p v-else-if="off.email" class="notice">Email is not switched on yet: only the texts go out.</p>
-    <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+    <UiPageHeading :title="`New message${session.inSection}`" />
+    <UiNotice v-if="test" tone="info">Test mode: the emails and texts go to the <RouterLink to="/test-centre">Test centre</RouterLink>, not to anyone.</UiNotice>
+    <UiNotice v-else-if="!sending" tone="info">Sending is not switched on yet. The message is saved so you can see what would go out.</UiNotice>
+    <UiNotice v-else-if="off.sms" tone="info">Texts are not switched on yet: only the email goes out.</UiNotice>
+    <UiNotice v-else-if="off.email" tone="info">Email is not switched on yet: only the texts go out.</UiNotice>
+    <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
     <div class="row">
-      <label>To
-        <select v-model="f.kind">
+      <UiField v-slot="fl" label="To"><select :id="fl.id" class="ui-input" v-model="f.kind">
           <option v-for="k in KINDS" :key="k" :value="k">{{ k === 'patrol' ? `A ${session.words.group}` : k === 'families' ? `${session.names.youth}s and their parents` : AUDIENCE_LABELS[k] }}</option>
-        </select>
-      </label>
-      <label v-if="f.kind === 'patrol'">{{ session.names.group }}
-        <select v-model.number="f.patrolId">
+        </select></UiField>
+      <UiField v-if="f.kind === 'patrol'" v-slot="fl" :label="`${session.names.group}`"><select :id="fl.id" class="ui-input" v-model.number="f.patrolId">
           <option :value="0" disabled>Choose…</option>
           <option v-for="p in patrols" :key="p.id" :value="p.id">{{ p.name }}</option>
-        </select>
-      </label>
-      <label v-if="f.kind === 'event_going' || f.kind === 'event_unanswered'" class="grow">Event
-        <select v-model.number="f.eventId">
+        </select></UiField>
+      <UiField v-if="f.kind === 'event_going' || f.kind === 'event_unanswered'" v-slot="fl" label="Event"><select :id="fl.id" class="ui-input" v-model.number="f.eventId">
           <option :value="0" disabled>Choose…</option>
           <option v-for="e in events" :key="e.id" :value="e.id">{{ day(e.startsAt) }} · {{ e.title }}</option>
-        </select>
-      </label>
+        </select></UiField>
     </div>
     <div v-if="f.kind === 'list'" class="row">
-      <label class="grow">List
-        <select v-model.number="f.listId">
+      <UiField v-slot="fl" label="List"><select :id="fl.id" class="ui-input" v-model.number="f.listId">
           <option :value="0" disabled>Choose…</option>
           <option v-for="l in lists" :key="l.id" :value="l.id">{{ l.name }} ({{ l.memberIds.length }})</option>
-        </select>
-      </label>
-      <button v-if="f.listId" type="button" class="link" @click="editList">Change who is on it</button>
-      <button v-if="f.listId" type="button" class="link" @click="dropList">Remove list</button>
+        </select></UiField>
+      <UiButton v-if="f.listId" variant="link" @click="editList">Change who is on it</UiButton>
+      <UiButton v-if="f.listId" variant="link" @click="dropList">Remove list</UiButton>
     </div>
-    <label>Ask if they are coming to
-      <select v-model.number="f.inviteId">
+    <UiField v-slot="fl" label="Ask if they are coming to"><select :id="fl.id" class="ui-input" v-model.number="f.inviteId">
         <option :value="0">Nothing: just a message</option>
         <option v-for="e in events" :key="e.id" :value="e.id">{{ day(e.startsAt) }} · {{ e.title }}</option>
-      </select>
-    </label>
+      </select></UiField>
     <p v-if="f.inviteId" class="quiet small">The email gets Yes / Maybe / No links and the calendar file. The text ends with “Is … coming? Reply YES, NO or MAYBE.”, one person at a time.</p>
     <fieldset v-if="f.kind === 'members'" class="pick-people">
       <legend>People <span class="count">{{ f.memberIds.length }}</span></legend>
       <label v-for="m in pickable" :key="m.id" class="check"><input v-model="f.memberIds" type="checkbox" :value="m.id" />{{ m.firstName }} {{ m.lastName }}<span v-if="m.kind !== 'youth'" class="quiet small">{{ m.kind === 'leader' ? 'leader' : 'group' }}</span></label>
     </fieldset>
-    <button v-if="f.kind === 'members' && f.memberIds.length" type="button" class="link" @click="keepList">Save these people as a list</button>
-    <p v-if="pilot" class="notice">Pilot: only people on the pilot list really receive this. Everyone else's copy is held.</p>
+    <UiButton v-if="f.kind === 'members' && f.memberIds.length" variant="link" @click="keepList">Save these people as a list</UiButton>
+    <UiNotice v-if="pilot" tone="info">Pilot: only people on the pilot list really receive this. Everyone else's copy is held.</UiNotice>
     <p v-if="previewProblem" class="quiet">{{ previewProblem }}</p>
     <p v-else-if="preview" class="reach">
       <strong>{{ preview.people }}</strong> {{ preview.people === 1 ? 'person' : 'people' }} · <strong>{{ preview.emails }}</strong> email {{ preview.emails === 1 ? 'address' : 'addresses' }}<template v-if="preview.people"> (a youth's parents are always included)</template>
     </p>
     <details v-if="!previewProblem && preview && f.kind !== 'members' && preview.everyone.length" class="pick-people">
       <summary>Who gets it <span class="count">{{ preview.people }} of {{ preview.everyone.length }}</span></summary>
-      <label v-for="m in preview.everyone" :key="m.id" class="check"><input type="checkbox" :checked="!f.exceptIds.includes(m.id)" @change="leaveOut(m.id, !($event.target as HTMLInputElement).checked)" />{{ m.name }}</label>
+      <label v-for="m in preview.everyone" :key="m.id" class="ui-check"><input type="checkbox" :checked="!f.exceptIds.includes(m.id)" @change="leaveOut(m.id, !($event.target as HTMLInputElement).checked)" /><span>{{ m.name }}</span></label>
     </details>
     <details v-if="!previewProblem && preview?.unreachable.length" class="unreachable">
       <summary>{{ preview.unreachable.length }} {{ preview.unreachable.length === 1 ? 'person has' : 'people have' }} no address on file and will not get this</summary>
       <ul><li v-for="n in preview.unreachable" :key="n">{{ n }}</li></ul>
     </details>
     <div class="row">
-      <label v-if="templates.length" class="grow">Start from
-        <select v-model.number="template" @change="useTemplate">
+      <UiField v-if="templates.length" v-slot="fl" label="Start from"><select :id="fl.id" class="ui-input" v-model.number="template" @change="useTemplate">
           <option :value="0">A blank message</option>
           <option v-for="t in templates" :key="t.id" :value="t.id">{{ t.name }}</option>
-        </select>
-      </label>
-      <button v-if="template" type="button" class="link" @click="dropTemplate">Remove template</button>
-      <button v-if="f.subject && f.body" type="button" class="link" @click="keepTemplate">Save as a template</button>
+        </select></UiField>
+      <UiButton v-if="template" variant="link" @click="dropTemplate">Remove template</UiButton>
+      <UiButton v-if="f.subject && f.body" variant="link" @click="keepTemplate">Save as a template</UiButton>
     </div>
-    <div class="segmented" role="radiogroup" aria-label="Send by">
+    <div class="ui-segmented" role="radiogroup" aria-label="Send by">
       <label v-for="[v, label] in BY" :key="v" :class="{ on: f.channels === v }"><input v-model="f.channels" type="radio" :value="v" />{{ label }}</label>
     </div>
     <p v-if="f.channels === 'sms' && preview" class="quiet small">{{ texts }} of {{ preview.emails }} {{ preview.emails === 1 ? 'address takes' : 'addresses take' }} texts. The others get nothing.</p>
-    <label>Subject<input v-model="f.subject" required maxlength="150" /></label>
-    <label>{{ f.channels === 'sms' ? 'For the record (not sent)' : 'Email' }}<textarea v-model="f.body" :rows="f.channels === 'sms' ? 3 : 10" required maxlength="20000" /></label>
+    <UiInput v-model="f.subject" required maxlength="150" label="Subject" />
+    <UiTextarea v-model="f.body" :rows="f.channels === 'sms' ? 3 : 10" required maxlength="20000" :label="`${f.channels === 'sms' ? 'For the record (not sent)' : 'Email'}`" />
     <label v-if="f.channels !== 'email'">Text <span class="quiet small">{{ f.smsText.length }} / {{ SMS_MAX }} · optional · goes to {{ texts }} {{ texts === 1 ? 'person' : 'people' }} who chose texts</span>
-      <textarea v-model="f.smsText" rows="2" :maxlength="SMS_MAX" />
+      <textarea class="ui-input" v-model="f.smsText" rows="2" :maxlength="SMS_MAX" />
     </label>
     <label class="check"><input v-model="f.urgent" type="checkbox" /> Urgent <span class="quiet small">also texts those who chose texts only when urgent</span></label>
     <div class="row">
-      <button type="submit" :disabled="busy || !preview || (f.channels === 'sms' ? !texts : !preview.emails)">{{ busy ? 'Sending…' : test ? 'Send to the Test centre' : sending ? (session.many ? `Send to ${session.section?.name}` : 'Send') : 'Save (not sent)' }}</button>
+      <UiButton type="submit" :disabled="busy || !preview || (f.channels === 'sms' ? !texts : !preview.emails)">{{ busy ? 'Sending…' : test ? 'Send to the Test centre' : sending ? (session.many ? `Send to ${session.section?.name}` : 'Send') : 'Save (not sent)' }}</UiButton>
     </div>
   </form>
 </template>

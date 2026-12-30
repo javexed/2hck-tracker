@@ -9,7 +9,7 @@ let camp = 0
 const asked: string[] = []
 const fake = (async (url: string | URL, init?: RequestInit) => {
   asked.push(String(url))
-  if (String(url).includes('nominatim')) return new Response(JSON.stringify(String(url).includes('Nowhere') ? [] : [{ lat: '43.8', lon: '-79.2', display_name: 'Camp, Ontario' }]))
+  if (String(url).includes('nominatim')) return new Response(JSON.stringify(String(url).includes('Nowhere') ? [] : [{ lat: '45.8', lon: '-77.2', display_name: 'Camp, Ontario' }]))
   if (String(url).includes('valhalla')) {
     const sent = JSON.parse(String(init?.body))
     expect(Object.keys(sent.locations[0]).sort()).toEqual(['lat', 'lon'])
@@ -19,10 +19,10 @@ const fake = (async (url: string | URL, init?: RequestInit) => {
   if (String(url).includes('tile.openstreetmap.org')) return String(url).includes('/0/') ? new Response('no', { status: 503 }) : new Response(PNG)
   expect(String(init?.body)).toContain('amenity%3Dhospital')
   return new Response(JSON.stringify({ elements: [
-    { lat: 44.5, lon: -79.2, tags: { name: 'Far General', emergency: 'yes' } },
-    { center: { lat: 43.81, lon: -79.2 }, tags: { name: 'Near Hospital', 'addr:housenumber': '1', 'addr:street': 'Main St', 'addr:city': 'Town', phone: '555-0100' } },
-    { lat: 43.81, lon: -79.2, tags: { name: 'Near Hospital' } },
-    { lat: 43.8, lon: -79.2, tags: { name: 'Clinic', emergency: 'no' } },
+    { lat: 46.5, lon: -77.2, tags: { name: 'Far General', emergency: 'yes' } },
+    { center: { lat: 45.81, lon: -77.2 }, tags: { name: 'Near Hospital', 'addr:housenumber': '1', 'addr:street': 'Main St', 'addr:city': 'Town', phone: '555-0100' } },
+    { lat: 45.81, lon: -77.2, tags: { name: 'Near Hospital' } },
+    { lat: 45.8, lon: -77.2, tags: { name: 'Clinic', emergency: 'no' } },
   ] }))
 }) as typeof fetch
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
@@ -80,36 +80,36 @@ describe('hospitals near a place', () => {
 
 describe('the way to the hospital by road', () => {
   it('is a line per turn, for those who plan events', async () => {
-    const q = 'fromLat=43.8&fromLon=-79.2&toLat=43.81&toLon=-79.2'
+    const q = 'fromLat=45.8&fromLon=-77.2&toLat=45.81&toLon=-77.2'
     expect((await t.as('mum@example.com', 'GET', `/api/directions?${q}`)).statusCode).toBe(403)
     const near = (await t.as('lead@example.com', 'GET', '/api/hospitals?near=Camp')).json()
-    expect(near.spot).toEqual({ lat: 43.8, lon: -79.2 })
-    expect(near.hospitals[0]).toMatchObject({ lat: 43.81, lon: -79.2 })
+    expect(near.spot).toEqual({ lat: 45.8, lon: -77.2 })
+    expect(near.hospitals[0]).toMatchObject({ lat: 45.81, lon: -77.2 })
     expect((await t.as('lead@example.com', 'GET', `/api/directions?${q}`)).json()).toEqual({ km: 12.3, minutes: 15, steps: ['Drive north.', 'Turn left onto Main Street. Go 12 km.', 'Your destination is on the left.'], line: [[3.85, -12.02], [4.07, -12.095], [4.3252, -12.6453]] })
     expect(unpack('')).toEqual([])
-    expect((await t.as('lead@example.com', 'GET', '/api/directions?fromLat=43.8&fromLon=-79.2&toLat=0&toLon=0')).statusCode).toBe(404)
-    expect((await t.as('lead@example.com', 'GET', '/api/directions?fromLat=143.8&fromLon=-79.2&toLat=0&toLon=0')).statusCode).toBe(400)
+    expect((await t.as('lead@example.com', 'GET', '/api/directions?fromLat=45.8&fromLon=-77.2&toLat=0&toLon=0')).statusCode).toBe(404)
+    expect((await t.as('lead@example.com', 'GET', '/api/directions?fromLat=143.8&fromLon=-77.2&toLat=0&toLon=0')).statusCode).toBe(400)
   })
 })
 
 describe('the pin on the map', () => {
   it('finds hospitals without searching by name, is kept with the event and prints on the plan', async () => {
     const before = asked.filter((u) => u.includes('nominatim')).length
-    const near = (await t.as('lead@example.com', 'GET', '/api/hospitals?lat=43.8&lon=-79.2')).json()
-    expect(near).toMatchObject({ found: '', spot: { lat: 43.8, lon: -79.2 } })
+    const near = (await t.as('lead@example.com', 'GET', '/api/hospitals?lat=45.8&lon=-77.2')).json()
+    expect(near).toMatchObject({ found: '', spot: { lat: 45.8, lon: -77.2 } })
     expect(near.hospitals[0].name).toBe('Near Hospital')
     expect(asked.filter((u) => u.includes('nominatim')).length).toBe(before)
     expect((await t.as('lead@example.com', 'GET', '/api/hospitals')).statusCode).toBe(400)
     const e = (await t.as('lead@example.com', 'GET', `/api/events/${camp}`)).json()
     expect(e.pin).toBeNull()
     const input = { title: e.title, kind: e.kind, startsAt: e.startsAt, endsAt: null, allDay: false, location: e.location, status: 'scheduled', description: '', leaderNotes: '', costYouthCents: 0, costLeaderCents: 0, signupsOpen: true, requirementIds: [] }
-    expect((await t.as('lead@example.com', 'PUT', `/api/events/${camp}`, { ...input, pin: { lat: 43.8, lon: -79.2 } })).statusCode).toBe(200)
-    expect((await t.as('lead@example.com', 'GET', `/api/events/${camp}`)).json().pin).toEqual({ lat: 43.8, lon: -79.2 })
-    expect((await t.as('lead@example.com', 'GET', `/api/events/${camp}/emergency-list`)).json().event.pin).toEqual({ lat: 43.8, lon: -79.2 })
+    expect((await t.as('lead@example.com', 'PUT', `/api/events/${camp}`, { ...input, pin: { lat: 45.8, lon: -77.2 } })).statusCode).toBe(200)
+    expect((await t.as('lead@example.com', 'GET', `/api/events/${camp}`)).json().pin).toEqual({ lat: 45.8, lon: -77.2 })
+    expect((await t.as('lead@example.com', 'GET', `/api/events/${camp}/emergency-list`)).json().event.pin).toEqual({ lat: 45.8, lon: -77.2 })
     // Saving without a word about the pin keeps it; null takes it away.
     expect((await t.as('lead@example.com', 'PUT', `/api/events/${camp}`, input)).statusCode).toBe(200)
-    expect((await t.as('lead@example.com', 'GET', `/api/events/${camp}`)).json().pin).toEqual({ lat: 43.8, lon: -79.2 })
-    expect((await t.as('lead@example.com', 'PUT', `/api/events/${camp}`, { ...input, pin: { lat: 143.8, lon: -79.2 } })).statusCode).toBe(400)
+    expect((await t.as('lead@example.com', 'GET', `/api/events/${camp}`)).json().pin).toEqual({ lat: 45.8, lon: -77.2 })
+    expect((await t.as('lead@example.com', 'PUT', `/api/events/${camp}`, { ...input, pin: { lat: 143.8, lon: -77.2 } })).statusCode).toBe(400)
     expect((await t.as('lead@example.com', 'GET', `/api/events/${camp}/emergency-plan.pdf`)).statusCode).toBe(200)
     expect((await t.as('lead@example.com', 'PUT', `/api/events/${camp}`, { ...input, pin: null })).statusCode).toBe(200)
     expect((await t.as('lead@example.com', 'GET', `/api/events/${camp}`)).json().pin).toBeNull()
@@ -118,15 +118,15 @@ describe('the pin on the map', () => {
 
 describe('the plan saved on its own page', () => {
   it('changes the plan and nothing else of the event, for those who schedule', async () => {
-    const plan = { firstAiders: ' Lee L ', hospital: 'Town General, 1 Main St', meetingPoint: 'Flagpole', pin: { lat: 43.8, lon: -79.2 }, evacuation: '', emergencyDriver: 'Sam S', equipment: '', risks: [{ risk: 'Cold', plan: 'Warm up.', lead: '' }, { risk: ' ', plan: '', lead: '' }] }
+    const plan = { firstAiders: ' Lee L ', hospital: 'Town General, 1 Main St', meetingPoint: 'Flagpole', pin: { lat: 45.8, lon: -77.2 }, evacuation: '', emergencyDriver: 'Sam S', equipment: '', risks: [{ risk: 'Cold', plan: 'Warm up.', lead: '' }, { risk: ' ', plan: '', lead: '' }] }
     expect((await t.as('mum@example.com', 'PUT', `/api/events/${camp}/plan`, plan)).statusCode).toBe(403)
     expect((await t.as('lead@example.com', 'PUT', '/api/events/999999/plan', plan)).statusCode).toBe(404)
     const before = (await t.as('lead@example.com', 'GET', `/api/events/${camp}`)).json()
     expect((await t.as('lead@example.com', 'PUT', `/api/events/${camp}/plan`, plan)).statusCode).toBe(200)
     const e = (await t.as('lead@example.com', 'GET', `/api/events/${camp}`)).json()
-    expect(e).toMatchObject({ title: before.title, location: before.location, startsAt: before.startsAt, firstAiders: 'Lee L', hospital: 'Town General, 1 Main St', meetingPoint: 'Flagpole', emergencyDriver: 'Sam S', pin: { lat: 43.8, lon: -79.2 }, risks: [{ risk: 'Cold', plan: 'Warm up.', lead: '' }] })
+    expect(e).toMatchObject({ title: before.title, location: before.location, startsAt: before.startsAt, firstAiders: 'Lee L', hospital: 'Town General, 1 Main St', meetingPoint: 'Flagpole', emergencyDriver: 'Sam S', pin: { lat: 45.8, lon: -77.2 }, risks: [{ risk: 'Cold', plan: 'Warm up.', lead: '' }] })
     // The hospital chosen on the map and the way there are kept, and the PDF draws its map from OpenStreetMap's pictures: tile numbers only.
-    const route = { name: 'Near Hospital', lat: 43.81, lon: -79.2, line: [[43.8, -79.2], [43.805, -79.21], [43.81, -79.2]] }
+    const route = { name: 'Near Hospital', lat: 45.81, lon: -77.2, line: [[45.8, -77.2], [45.805, -77.21], [45.81, -77.2]] }
     expect((await t.as('lead@example.com', 'PUT', `/api/events/${camp}/plan`, { ...plan, route })).statusCode).toBe(200)
     expect((await t.as('lead@example.com', 'PUT', `/api/events/${camp}/plan`, plan)).statusCode).toBe(200)
     expect((await t.as('lead@example.com', 'GET', `/api/events/${camp}`)).json().route).toEqual(route)
@@ -164,10 +164,14 @@ describe('the copy for approval', () => {
     expect(res.statusCode).toBe(200)
     expect(res.rawPayload.subarray(0, 5).toString()).toBe('%PDF-')
     expect((await t.as('mum@example.com', 'GET', `/api/events/${camp}/emergency-plan.pdf?contacts=false`)).statusCode).toBe(403)
-    // A leader who plans events but does not see the roster reads the form, so the plan that goes with it too.
+    // Every leader sees the roster and private details, whatever is ticked: the copy for approval and the one with contacts.
     await t.person('planner@example.com', 'leader', ['schedule'])
     expect((await t.as('planner@example.com', 'GET', `/api/events/${camp}/emergency-plan.pdf?contacts=false`)).statusCode).toBe(200)
-    expect((await t.as('planner@example.com', 'GET', `/api/events/${camp}/emergency-plan.pdf`)).statusCode).toBe(403)
+    expect((await t.as('planner@example.com', 'GET', `/api/events/${camp}/emergency-plan.pdf`)).statusCode).toBe(200)
+    // A commissioner given the roster but not private details has the copy for approval only.
+    await t.person('gc-roster@example.com', 'commissioner', ['basic'])
+    expect((await t.as('gc-roster@example.com', 'GET', `/api/events/${camp}/emergency-plan.pdf?contacts=false`)).statusCode).toBe(200)
+    expect((await t.as('gc-roster@example.com', 'GET', `/api/events/${camp}/emergency-plan.pdf`)).statusCode).toBe(403)
   })
 })
 
@@ -199,14 +203,14 @@ describe('the plan in full', () => {
 describe('the map on the printed plan', () => {
   it('is framed around the pin, and wide enough to take the hospital in', () => {
     expect(pixel({ lat: 0, lon: 0 }, 0)).toEqual([128, 128])
-    const one = frame([{ lat: 43.8, lon: -79.2 }], 683, 400)
+    const one = frame([{ lat: 45.8, lon: -77.2 }], 683, 400)
     expect(one.zoom).toBe(14)
-    const [x, y] = pixel({ lat: 43.8, lon: -79.2 }, 14)
+    const [x, y] = pixel({ lat: 45.8, lon: -77.2 }, 14)
     expect(Math.abs(x - one.left - 341.5)).toBeLessThan(1)
     expect(Math.abs(y - one.top - 200)).toBeLessThan(1)
-    const two = frame([{ lat: 43.8, lon: -79.2 }, { lat: 44.5, lon: -79.9 }], 683, 400)
+    const two = frame([{ lat: 45.8, lon: -77.2 }, { lat: 46.5, lon: -77.9 }], 683, 400)
     expect(two.zoom).toBeLessThan(11)
-    for (const s of [{ lat: 43.8, lon: -79.2 }, { lat: 44.5, lon: -79.9 }]) {
+    for (const s of [{ lat: 45.8, lon: -77.2 }, { lat: 46.5, lon: -77.9 }]) {
       const [px, py] = pixel(s, two.zoom)
       expect(px - two.left).toBeGreaterThanOrEqual(36); expect(px - two.left).toBeLessThanOrEqual(683 - 36)
       expect(py - two.top).toBeGreaterThanOrEqual(36); expect(py - two.top).toBeLessThanOrEqual(400 - 36)

@@ -1,4 +1,5 @@
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 // Settings, all from the environment (the Compose file's env file in production).
 export interface Config {
   port: number
@@ -20,10 +21,33 @@ export interface Config {
   viewAs: boolean
   /** VIEW_AS=readonly: stand-ins can look but not change anything. For an instance with real records. */
   viewAsReadOnly: boolean
+  /** The preview copy only: keeps made-up things ready to try (a meeting on now, a camp, a seacan) and offers a reset. */
+  demo: boolean
   /** The address families open the tracker at, for links in emails. No trailing slash. */
   publicUrl: string
   /** Key for private details: 32 bytes, base64. */
   dataKey: string
+  /** ST_IMPORT=on: IT may bring records over from ScoutsTracker from a page. Needs the image built with the browser. */
+  stImport: boolean
+  /** Where a copy sits while an import runs. */
+  stImportDir: string
+  /** Development only: the import "copies" from this folder instead of signing in anywhere. Refused in production. */
+  stImportCopyFrom: string | undefined
+  /** OCR_URL: where the receipt reader (ocr/) is, when it runs beside the app. Without it, receipts are not read. */
+  ocrUrl: string | undefined
+  /** MYSCOUTS_IMPORT=on: IT may bring registrations and training over from MyScouts from a page. Needs the image built with the browser. */
+  myScoutsImport: boolean
+  /** Holds a copy while a run is under way, and the scans kept for review. */
+  myScoutsImportDir: string
+  /** Development only: a folder of CSV files to stand in for MyScouts. */
+  myScoutsCopyFrom: string | undefined
+}
+
+/** DEMO=on is refused unless messages go nowhere but the test centre: it must never run on a tracker with real people. */
+function demoOn(env: NodeJS.ProcessEnv) {
+  if (env.DEMO !== 'on') return false
+  if (env.MESSAGING !== 'test') throw new Error('DEMO is for the preview copy only: it needs MESSAGING=test')
+  return true
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -35,6 +59,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const production = env.NODE_ENV === 'production'
   const devEmail = env.DEV_EMAIL || undefined
   if (devEmail && production) throw new Error('DEV_EMAIL is for development only, not production')
+  if (env.MYSCOUTS_COPY_FROM && production) throw new Error('MYSCOUTS_COPY_FROM is for development only, not production')
+  if (env.ST_IMPORT_COPY_FROM && production) throw new Error('ST_IMPORT_COPY_FROM is for development only, not production')
   return {
     port: Number(env.PORT ?? 3000),
     databaseUrl: need('DATABASE_URL'),
@@ -45,7 +71,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     messaging: env.MESSAGING === 'test' || (!!devEmail && env.MESSAGING !== 'off') ? 'test' : 'off',
     viewAs: !!devEmail || env.VIEW_AS === 'on' || env.VIEW_AS === 'readonly',
     viewAsReadOnly: env.VIEW_AS === 'readonly',
+    demo: demoOn(env),
     publicUrl: (env.PUBLIC_URL || env.TRACKER_URL || '').replace(/\/+$/, ''),
     dataKey: need('DATA_KEY'),
+    stImport: env.ST_IMPORT === 'on',
+    stImportDir: resolve(env.ST_IMPORT_DIR || join(tmpdir(), 'tracker-scoutstracker-copy')),
+    stImportCopyFrom: env.ST_IMPORT_COPY_FROM || undefined,
+    ocrUrl: env.OCR_URL || undefined,
+    myScoutsImport: env.MYSCOUTS_IMPORT === 'on',
+    myScoutsImportDir: resolve(env.MYSCOUTS_IMPORT_DIR || join(tmpdir(), 'tracker-myscouts')),
+    myScoutsCopyFrom: env.MYSCOUTS_COPY_FROM || undefined,
   }
 }

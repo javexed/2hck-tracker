@@ -4,6 +4,7 @@ import { STATUS_LABELS, type MemberKind, type MemberSummary, type Patrol } from 
 import { api, problemText } from '../api'
 import { useRouter } from 'vue-router'
 import { useSession } from '../stores/session'
+import { UiButton, UiCheck, UiNotice, UiPageHeading } from '../ui'
 
 const session = useSession()
 const router = useRouter()
@@ -45,16 +46,16 @@ const groups = computed(() =>
 </script>
 
 <template>
-  <div class="heading">
-    <h1>{{ session.seesRoster ? 'Members' : 'My family' }}</h1>
-    <RouterLink v-if="session.editsRoster" to="/rollover" class="button">Year roll-over</RouterLink>
-    <RouterLink v-if="session.editsRoster" to="/members/new" class="button">Add member</RouterLink>
-  </div>
-  <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
+  <UiPageHeading :title="session.seesRoster ? 'Members' : 'My family'">
+    <UiButton v-if="session.seesRoster || session.decidesForms" variant="soft" to="/waitlist">Waiting list</UiButton>
+    <UiButton v-if="session.editsRoster" to="/rollover">Year roll-over</UiButton>
+    <UiButton v-if="session.editsRoster" to="/members/new">Add member</UiButton>
+  </UiPageHeading>
+  <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <template v-else-if="loaded">
     <div v-if="session.seesRoster" class="row tools">
-      <input v-model="search" type="search" placeholder="Search" aria-label="Search" />
-      <label v-if="inactiveCount" class="check"><input v-model="showInactive" type="checkbox" /> Inactive ({{ inactiveCount }})</label>
+      <input class="ui-input" v-model="search" type="search" placeholder="Search" aria-label="Search" />
+      <UiCheck v-if="inactiveCount" v-model="showInactive">Inactive ({{ inactiveCount }})</UiCheck>
     </div>
     <section v-for="g in groups" :key="g.kind" :aria-label="g.title">
       <h2 v-if="session.seesRoster">{{ g.title }} <span class="count">{{ g.members.length }}</span></h2>
