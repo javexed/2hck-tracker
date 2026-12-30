@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+*.env
+!.env.example
+# Records from ScoutsTracker or the live tracker never go in the repository.
+private/
+export*/
+*.dump
+*.sql.gz

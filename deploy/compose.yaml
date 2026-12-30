@@ -1,0 +1,80 @@
+# 2hck-tracker in production: on a host that nothing on the internet can reach directly.
+#   cd deploy && cp env.example .env   (then fill it in; it stays on the server)
+#   docker compose up -d --build
+# Nothing is published on the container's own address: only cloudflared,
+# connecting out to Cloudflare, reaches the app.
+name: tracker
+services:
+  app:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    image: 2hck-tracker:latest
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://tracker:${DB_PASSWORD}@db:5432/tracker
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>r.json()).then(h=>process.exit(h.database?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  db:
+    image: postgres:17.12
+    environment:
+      POSTGRES_USER: tracker
+      POSTGRES_DB: tracker
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - db:/var/lib/postgresql/data
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "tracker", "-d", "tracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    # Not tied to the app's start: an update of the app must not restart the tunnel (it finds the app by name once it is up).
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    profiles: [tunnel]
+
+  # The studio (see studio/server.mjs): the tracker in a frame with a chat for asking for changes.
+  # It has none of the tracker's secrets. Its builder port is only on this container's own address.
+  studio:
+    build: { context: ../studio }
+    image: tracker-studio:latest
+    environment:
+      ACCESS_TEAM_DOMAIN: ${ACCESS_TEAM_DOMAIN}
+      STUDIO_ACCESS_AUDS: ${ACCESS_AUD},${PREVIEW_ACCESS_AUD:-}
+      # On the real tracker's address, only those who administer it: the app is asked.
+      STUDIO_LIVE_AUD: ${ACCESS_AUD}
+      TRACKER_INSIDE_URL: http://app:3000
+      TRACKER_URL: ${TRACKER_URL:-}
+      PREVIEW_URL: ${PREVIEW_URL:-}
+      BUILDER_TOKEN: ${BUILDER_TOKEN:-}
+    volumes:
+      - studio:/data
+    ports:
+      - "127.0.0.1:3101:3101"
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    profiles: [studio]
+
+volumes:
+  db:
+  studio:

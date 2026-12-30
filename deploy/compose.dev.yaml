@@ -1,0 +1,14 @@
+# Development only: a Postgres on this machine for the server and its tests.
+services:
+  db:
+    image: postgres:17.12
+    environment:
+      POSTGRES_USER: tracker
+      POSTGRES_PASSWORD: tracker-dev
+      POSTGRES_DB: tracker
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - dev-db:/var/lib/postgresql/data
+volumes:
+  dev-db:

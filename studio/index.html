@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>2hck-tracker studio</title>
+<style>
+  :root { --bg: #f4f4f4; --card: #fff; --text: #1a1a1a; --quiet: #666; --line: #d9d9d9; --accent: #1f5fbf; --ok: #1d7a3a; --problem: #a3260f; color-scheme: light dark; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161616; --card: #202020; --text: #ececec; --quiet: #a0a0a0; --line: #3a3a3a; --accent: #8ab4f8; --ok: #7fd49a; --problem: #ff9a85; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  #site { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  #site iframe { flex: 1; border: 0; background: #fff; }
+  #bar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--card); }
+  #bar .where { color: var(--quiet); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: none; color: var(--text); padding: 5px 12px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  #chat { width: 380px; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--card); }
+  body.hidden-chat #chat { display: none; }
+  #chat header { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  #chat header strong { flex: 1; }
+  #list { flex: 1; overflow-y: auto; padding: 10px 12px; }
+  .req { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; background: var(--bg); }
+  .req .top { display: flex; gap: 6px; align-items: baseline; font-size: 12px; color: var(--quiet); }
+  .req .top .status { margin-left: auto; font-weight: 600; }
+  .status.preview { color: var(--ok); } .status.failed { color: var(--problem); } .status.building, .status.publishing, .status.waiting { color: var(--accent); }
+  .msg { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
+  .msg.builder { border-left: 3px solid var(--accent); padding-left: 8px; }
+  .msg .who { font-size: 12px; color: var(--quiet); }
+  .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  button { font: inherit; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); padding: 5px 10px; cursor: pointer; }
+  button.main { background: var(--text); color: var(--card); border-color: var(--text); }
+  button.link { border: 0; background: none; color: var(--accent); padding: 0; text-decoration: underline; }
+  form { border-top: 1px solid var(--line); padding: 10px 12px; }
+  textarea { width: 100%; font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px; background: var(--bg); color: var(--text); resize: vertical; }
+  form .row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  form .about { flex: 1; font-size: 12px; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #thumbs { display: flex; flex-wrap: wrap; gap: 6px; }
+  #thumbs span, .msg .pics a { position: relative; display: inline-block; }
+  #thumbs img, .msg .pics img { height: 56px; border: 1px solid var(--line); border-radius: 6px; display: block; }
+  .msg .pics { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .msg .pics img { height: 72px; }
+  #thumbs button { position: absolute; top: -6px; right: -6px; padding: 0 5px; border-radius: 50%; font-size: 12px; line-height: 16px; }
+  #problem { color: var(--problem); font-size: 13px; padding: 0 12px; }
+  #show { position: fixed; right: 12px; bottom: 12px; display: none; }
+  body.hidden-chat #show { display: block; }
+  @media (max-width: 800px) { body { flex-direction: column; } #chat { width: 100%; height: 55%; border-left: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<div id="site">
+  <div id="bar">
+    <span class="seg"><button id="live" class="on" type="button">Live</button><button id="preview" type="button">Preview</button></span>
+    <span class="where" id="where"></span>
+  </div>
+  <iframe id="frame" title="The tracker" referrerpolicy="no-referrer"></iframe>
+</div>
+<aside id="chat">
+  <header><strong>Studio</strong><span id="unpublished" style="font-size:12px;color:var(--quiet)"></span><button type="button" class="link" id="hide">Hide</button></header>
+  <div id="list"></div>
+  <div id="problem" role="alert"></div>
+  <form id="ask">
+    <textarea id="text" rows="3" maxlength="4000" placeholder="What should change? Enter sends, Shift+Enter starts a new line." required></textarea>
+    <div id="thumbs"></div>
+    <div class="row"><button type="button" class="link" id="attach">Add a picture</button><input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden /><span class="about" id="about"></span><button class="main" type="submit">Ask</button></div>
+  </form>
+</aside>
+<button id="show" class="main" type="button">Studio</button>
+<script>
+const CONFIG = __CONFIG__
+const $ = (id) => document.getElementById(id)
+const frame = $('frame')
+// The same studio is reached on the real tracker's address and on the preview's: which one this is decides what the frame shows.
+const mode = location.origin === new URL(CONFIG.preview).origin ? 'preview' : 'live'
+let path = new URLSearchParams(location.search).get('page') || '/', replyTo = null, last = ''
+if (!path.startsWith('/') || path.startsWith('//') || path.startsWith('/studio')) path = '/'
+$('live').classList.toggle('on', mode === 'live'); $('preview').classList.toggle('on', mode === 'preview')
+frame.src = path
+const go = (m, page) => { if (m === mode && page) { path = page; frame.src = page; where() } else if (m !== mode) location.href = new URL(m === 'live' ? CONFIG.tracker : CONFIG.preview).origin + '/studio/?page=' + encodeURIComponent(page || path) }
+const where = () => { $('where').textContent = (mode === 'live' ? 'The real tracker' : 'Preview copy: made-up names, changes not yet published') + ' · ' + path; $('about').textContent = (replyTo ? `Adding to request ${replyTo}` : `About the page ${path}`) + (mode === 'live' ? ' · goes on the real tracker once built' : ' · stays on the preview until published') }
+// The tracker says which page it is showing: its address only, never what is on it.
+addEventListener('message', (e) => {
+  if (e.origin !== location.origin || e.source !== frame.contentWindow || !e.data || e.data.type !== 'tracker-page' || typeof e.data.path !== 'string') return
+  path = e.data.path.slice(0, 300); where()
+})
+$('live').onclick = () => go('live')
+$('preview').onclick = () => go('preview')
+where()
+$('hide').onclick = () => document.body.classList.add('hidden-chat')
+$('show').onclick = () => document.body.classList.remove('hidden-chat')
+
+const LABEL = { waiting: 'Waiting for the builder', building: 'Being built…', preview: 'On the preview, not published', answered: 'The builder answered', failed: 'Could not be built', publishing: 'Publishing…', published: 'Published' }
+const el = (tag, cls, text) => { const x = document.createElement(tag); if (cls) x.className = cls; if (text !== undefined) x.textContent = text; return x }
+const time = (at) => new Date(at).toLocaleString('en-CA', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+async function call(method, url, body) {
+  const res = await fetch(url.replace(/^\//, ''), { method, headers: { 'content-type': 'application/json', 'x-studio': '1' }, body: body ? JSON.stringify(body) : undefined })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'That did not work.')
+  return data
+}
+const act = (fn) => async () => { $('problem').textContent = ''; try { await fn(); await refresh(true) } catch (e) { $('problem').textContent = e.message } }
+function draw(s) {
+  const list = $('list'), atEnd = list.scrollTop + list.clientHeight >= list.scrollHeight - 30
+  list.replaceChildren()
+  if (!s.requests.length) list.append(el('p', '', mode === 'live' ? 'Look around the tracker on the left. When something should be different, say so below. It is built and tested, then put on the real tracker straight away. To try a change on made-up names first, switch to Preview and ask there.' : 'Look around the preview on the left. When something should be different, say so below. Asked here, a change stays on the preview copy until someone publishes it.'))
+  for (const r of s.requests) {
+    const box = el('div', 'req'), top = el('div', 'top')
+    top.append(el('span', '', `#${r.id} · ${r.page || '/'}`), el('span', `status ${r.status}`, LABEL[r.status] || r.status))
+    box.append(top)
+    for (const m of r.messages) { const d = el('div', `msg ${m.from}`); d.append(el('div', 'who', `${m.from === 'builder' ? 'Builder' : m.by.split('@')[0]} · ${time(m.at)}`), el('div', '', m.text))
+      if (m.images && m.images.length) { const pics = el('div', 'pics'); for (const n of m.images) { const a = el('a'); a.href = `api/images/${n}`; a.target = '_blank'; const i = el('img'); i.src = `api/images/${n}`; i.alt = 'Attached picture'; a.append(i); pics.append(a) } d.append(pics) }
+      box.append(d) }
+    const acts = el('div', 'acts')
+    if (r.status === 'preview') {
+      const see = el('button', '', 'See it on the preview'); see.type = 'button'; see.onclick = () => go('preview', r.page || '/')
+      const pub = el('button', 'main', s.unpublished > 1 ? `Publish all ${s.unpublished} changes` : 'Publish'); pub.type = 'button'
+      pub.onclick = act(async () => { if (confirm(s.unpublished > 1 ? `Publish all ${s.unpublished} changes on the preview to the real tracker?` : 'Publish this change to the real tracker?')) await call('POST', `/api/requests/${r.id}/publish`) })
+      acts.append(see, pub)
+    }
+    if (r.status !== 'published' && r.status !== 'publishing' && r.status !== 'building') {
+      const more = el('button', 'link', replyTo === r.id ? 'Adding to this one' : 'Change something about it'); more.type = 'button'; more.onclick = () => { replyTo = replyTo === r.id ? null : r.id; where(); draw(s); $('text').focus() }
+      const drop = el('button', 'link', 'Drop it'); drop.type = 'button'; drop.onclick = act(async () => { if (confirm('Drop this request? If it was built, the preview is rebuilt without it.')) await call('POST', `/api/requests/${r.id}/drop`) })
+      acts.append(more, drop)
+    }
+    if (acts.children.length) box.append(acts)
+    list.append(box)
+  }
+  $('unpublished').textContent = s.unpublished ? `${s.unpublished} on the preview` : ''
+  if (atEnd) list.scrollTop = list.scrollHeight
+}
+async function refresh(force) {
+  try {
+    const s = await call('GET', '/api/state'), key = JSON.stringify(s)
+    if (force || key !== last) { last = key; draw(s) }
+  } catch (e) { $('problem').textContent = e.message }
+}
+// Pictures to send with the next message: chosen, pasted or dropped.
+let pictures = []
+function thumbs() {
+  $('thumbs').replaceChildren(...pictures.map((p, i) => { const s = el('span'), img = el('img'), x = el('button', '', '×'); img.src = p; img.alt = 'Picture to send'; x.type = 'button'; x.title = 'Remove'; x.onclick = () => { pictures.splice(i, 1); thumbs() }; s.append(img, x); return s }))
+}
+function addFiles(files) {
+  for (const f of files) {
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(f.type)) continue
+    if (pictures.length >= 4) { $('problem').textContent = 'Four pictures at most.'; break }
+    if (f.size > 6_000_000) { $('problem').textContent = 'That picture is over 6 MB.'; continue }
+    const reader = new FileReader(); reader.onload = () => { pictures.push(reader.result); thumbs() }; reader.readAsDataURL(f)
+  }
+}
+$('attach').onclick = () => $('file').click()
+$('file').onchange = () => { addFiles($('file').files); $('file').value = '' }
+$('text').addEventListener('paste', (e) => { const files = [...(e.clipboardData?.files || [])]; if (files.length) { e.preventDefault(); addFiles(files) } })
+$('chat').addEventListener('dragover', (e) => e.preventDefault())
+$('chat').addEventListener('drop', (e) => { e.preventDefault(); addFiles(e.dataTransfer.files) })
+// Enter sends; Shift+Enter is a new line.
+$('text').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('ask').requestSubmit() } })
+let sending = false
+$('ask').onsubmit = async (e) => {
+  e.preventDefault()
+  if (sending || !$('text').value.trim()) return
+  sending = true
+  await act(async () => {
+    const text = $('text').value, images = pictures
+    if (replyTo) await call('POST', `/api/requests/${replyTo}/messages`, { text, images, direct: mode === 'live' }); else await call('POST', '/api/requests', { text, page: path, images, direct: mode === 'live' })
+    $('text').value = ''; pictures = []; thumbs(); replyTo = null; where()
+  })()
+  sending = false
+  $('list').scrollTop = $('list').scrollHeight
+}
+refresh(true); setInterval(refresh, 4000)
+</script>
+</body>
+</html>
