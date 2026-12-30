@@ -82,6 +82,8 @@ services:
       STUDIO_ACCESS_AUDS: ${ACCESS_AUD},${PREVIEW_ACCESS_AUD:-}
       # On the real tracker's address, only those who administer it: the app is asked.
       STUDIO_LIVE_AUD: ${ACCESS_AUD}
+      # Off unless set to "on": the Studio is then reached from the preview copy only.
+      STUDIO_ON_LIVE: ${STUDIO_ON_LIVE:-}
       TRACKER_INSIDE_URL: http://app:3000
       TRACKER_URL: ${TRACKER_URL:-}
       PREVIEW_URL: ${PREVIEW_URL:-}

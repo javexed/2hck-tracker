@@ -15,6 +15,7 @@ services:
       VIEW_AS: "on"
       MESSAGING: test
       DEMO: "on"
+      STUDIO_BUTTON: "on"
     depends_on:
       preview-db: { condition: service_healthy }
     restart: unless-stopped

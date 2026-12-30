@@ -18,6 +18,8 @@ export interface Config {
   /** Testing: a person with "administer" may see the pages as a stand-in (VIEW_AS=on; always on in development). */
   /** off: messages are held. test: they are written to the test centre and nothing leaves (MESSAGING=test). */
   messaging: 'off' | 'test'
+  /** STUDIO_BUTTON=on: this copy shows the button that opens the Studio. For a preview copy; off on the real tracker unless chosen. */
+  studioButton?: boolean
   viewAs: boolean
   /** VIEW_AS=readonly: stand-ins can look but not change anything. For an instance with real records. */
   viewAsReadOnly: boolean
@@ -68,6 +70,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     accessAudience: devEmail ? (env.ACCESS_AUD ?? '') : need('ACCESS_AUD'),
     webDir: env.WEB_DIR ? resolve(env.WEB_DIR) : undefined,
     devEmail,
+    studioButton: env.STUDIO_BUTTON === 'on',
     messaging: env.MESSAGING === 'test' || (!!devEmail && env.MESSAGING !== 'off') ? 'test' : 'off',
     viewAs: !!devEmail || env.VIEW_AS === 'on' || env.VIEW_AS === 'readonly',
     viewAsReadOnly: env.VIEW_AS === 'readonly',

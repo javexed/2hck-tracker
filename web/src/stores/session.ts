@@ -15,6 +15,8 @@ export const useSession = defineStore('session', () => {
   const tasks = ref(0)
   /** Messages are written to the test centre instead of being sent. */
   const testMessaging = ref(false)
+  /** This copy of the tracker shows the Studio's button (a preview copy; the real tracker only where that was chosen). */
+  const studioHere = ref(false)
   /** A commissioner who is also a parent: has youth of their own on the roster. */
   const hasFamily = ref(false)
   /** The person really signed in is a tester: they have the Try it checklist. */
@@ -36,6 +38,7 @@ export const useSession = defineStore('session', () => {
     hasFamily.value = false
     if (approves(me.value?.role)) void api.members().then((m) => (hasFamily.value = m.length > 0), () => {})
     if (me.value) void api.messaging().then((m) => (testMessaging.value = m.test), () => {})
+    if (me.value) void api.studioOn().then((s) => (studioHere.value = s.on), () => {})
     // The checklist belongs to the person really signed in: it stays while they look as someone else.
     if (me.value) void api.demo().then((d) => (demo.value = d.on ? d : null), () => (demo.value = null))
     if (me.value) void api.tryIt().then(() => (realTester.value = true), () => (realTester.value = false))
@@ -58,7 +61,7 @@ export const useSession = defineStore('session', () => {
   const seesRoster = computed(() => staff(me.value?.role) && (may('basic') || may('administer')))
   const editsRoster = computed(() => may('administer'))
   /** The studio lets these in (studio/server.mjs asks the tracker the same thing). */
-  const opensStudio = computed(() => may('administer') || may('studio'))
+  const opensStudio = computed(() => studioHere.value && (may('administer') || may('studio')))
   const schedules = computed(() => staff(me.value?.role) && may('schedule'))
   const decidesForms = computed(() => approves(me.value?.role))
   const seesForms = computed(() => decidesForms.value || seesRoster.value || schedules.value)

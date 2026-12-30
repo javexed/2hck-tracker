@@ -5,7 +5,7 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import type { Kysely } from 'kysely'
-import { SendingInput, AmazonInput, Problem, SendGridInput, SendingResult, SendingSetup, SendingTry, TwilioInput, ImportsSummary } from 'shared'
+import { SendingInput, AmazonInput, Problem, SendGridInput, SendingResult, SendingSetup, SendingTry, TwilioInput, ImportsSummary, looksLikeEmail } from 'shared'
 import type { Database } from '../db.js'
 import type { Sealer } from '../crypto.js'
 import { audit, has } from '../rules.js'
@@ -18,7 +18,7 @@ export function itRoutes(db: Kysely<Database>, sealer: Sealer, mode: 'off' | 'te
     const app = fastify.withTypeProvider<TypeBoxTypeProvider>()
     const no = { error: 'not allowed' }
     const allowed = (req: FastifyRequest) => !!req.me && req.me.id === req.realMe?.id && has(req.me, 'it')
-    const emailLike = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)
+    const emailLike = looksLikeEmail
 
     async function setup(): Promise<SendingSetup> {
       const rows = await db.selectFrom('sending_setting').selectAll().execute()

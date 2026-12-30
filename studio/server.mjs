@@ -24,6 +24,9 @@ const AUDS = DEV_EMAIL ? [] : need('STUDIO_ACCESS_AUDS').split(',').map((a) => a
 // On the real tracker's address the studio is only for those who administer it and those with the "studio" tick: the tracker itself is asked.
 // The preview's own sign-in list is short and stays the gate there.
 const LIVE_AUD = DEV_EMAIL ? '' : need('STUDIO_LIVE_AUD')
+// STUDIO_ON_LIVE=on: the Studio also opens under the real tracker's own address. Off unless chosen: it is then reached
+// from the preview copy only.
+const ON_LIVE = env.STUDIO_ON_LIVE === 'on'
 const ASK_TRACKER = DEV_EMAIL ? '' : need('TRACKER_INSIDE_URL')
 const TRACKER_URL = need('TRACKER_URL')
 const PREVIEW_URL = need('PREVIEW_URL')
@@ -81,6 +84,7 @@ async function whoIs(req) {
     if (claims.iss !== `https://${TEAM}` || !aud.some((a) => AUDS.includes(a)) || !(claims.exp > Date.now() / 1000)) return null
     const email = typeof claims.email === 'string' && claims.email ? claims.email.toLowerCase() : null
     if (!email || !aud.includes(LIVE_AUD)) return email
+    if (!ON_LIVE) return 'no'
     const ok = await administers(email, token)
     return ok ? email : ok === false ? 'no' : 'later'
   } catch { return null }

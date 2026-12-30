@@ -4,7 +4,7 @@ import type { FastifyPluginAsync } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import type { Kysely } from 'kysely'
-import { EtransferWaiting, PaymentAccount, PaymentAccountInput, PayWays, Problem, SquareCheck, type Me, withCardFee } from 'shared'
+import { EtransferWaiting, PaymentAccount, PaymentAccountInput, PayWays, Problem, SquareCheck, type Me, withCardFee, looksLikeEmail } from 'shared'
 import type { Database } from '../db.js'
 import type { Sealer } from '../crypto.js'
 import { audit, has, inSection, ownMemberIds } from '../rules.js'
@@ -38,7 +38,7 @@ export function payRoutes(db: Kysely<Database>, sealer: Sealer, f: typeof fetch 
       const token = b.square.token.trim() ? sealer.seal(b.square.token.trim()) : before?.square_token ?? null
       if (b.square.on && (!token || !b.square.location.trim())) return reply.code(400).send({ error: 'Card payments need the access token and a location first.' })
       const email = b.etransfer.email.trim().toLowerCase()
-      if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: 'That e-transfer address does not look like an email address.' })
+      if (email && !looksLikeEmail(email)) return reply.code(400).send({ error: 'That e-transfer address does not look like an email address.' })
       const values = { square_on: b.square.on, square_env: b.square.env, square_token: token, square_location: b.square.location.trim(), etransfer_email: email, etransfer_note: b.etransfer.note.trim(), ...(b.square.feePercent === undefined ? {} : { fee_bp: Math.round(b.square.feePercent * 100) }), ...(b.square.feeCents === undefined ? {} : { fee_fixed_cents: b.square.feeCents }), updated_by: req.me!.name, updated_at: new Date() }
       await db.insertInto('payment_account').values({ section_id: section.id, ...values }).onConflict((oc) => oc.column('section_id').doUpdateSet(values)).execute()
       await audit(db, req.me!, 'payment account changed', { section: section.id, square: b.square.on, newToken: !!b.square.token.trim(), etransfer: !!email })

@@ -2,7 +2,7 @@
 // One thing on a camp's timetable: when, what, who runs it; a meal's menu; an
 // activity's Program Area and badge work. A scout fills in the same form to suggest.
 import { computed, onMounted, ref } from 'vue'
-import { CAMP_BLOCK_KINDS, PROGRAM_AREAS, type BadgeDetail, type BadgeSummary, type CampBlockInput } from 'shared'
+import { CAMP_BLOCK_KINDS, PROGRAM_AREAS, type BadgeDetail, type BadgeSummary, type CampBlockInput, withoutTags } from 'shared'
 import { api, problemText } from '../api'
 import { UiButton, UiField, UiInput, UiNotice, UiTextarea } from '../ui'
 
@@ -37,7 +37,7 @@ function drop(b: BadgeDetail) {
   f.value.requirementIds = f.value.requirementIds.filter((r) => !ids.has(r))
   picked.value = picked.value.filter((p) => p.id !== b.id)
 }
-const plain = (text: string) => text.replace(/\[\[?badge:[^\]|]*\|?([^\]]*)\]\]?/g, '$1').replace(/\*\*/g, '').replace(/<[^>]*>/g, '')
+const plain = (text: string) => withoutTags(text.replace(/\[\[?badge:[^\]|]*\|?([^\]]*)\]\]?/g, '$1').replace(/\*\*/g, ''))
 onMounted(async () => {
   try {
     catalogue.value = await api.badges()

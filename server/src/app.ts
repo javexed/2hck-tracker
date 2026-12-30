@@ -299,6 +299,7 @@ export async function buildApp(deps: Deps) {
   // the same mark from the files it loaded, asks now and then, and loads the new page when the two differ.
   let build = ''
   if (deps.config.webDir) build = await readFile(join(deps.config.webDir, 'index.html')).then((b) => createHash('sha256').update([...new Set(b.toString('utf8').match(/\/assets\/[^"'\s>]+/g) ?? [])].sort().join(',')).digest('hex').slice(0, 12), () => '')
+  app.get('/api/studio', { schema: { response: { 200: Type.Object({ on: Type.Boolean() }) } } }, async () => ({ on: !!deps.config.studioButton }))
   app.get('/api/version', { schema: { response: { 200: Type.Object({ build: Type.String() }) } } }, async () => ({ build }))
 
   if (deps.config.webDir) {

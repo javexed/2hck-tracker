@@ -2,6 +2,17 @@
 // Fastify on the way in and used by Vue for its types.
 import { Type, type Static } from 'typebox'
 
+/** Whether this looks like an email address: one @, no spaces, a dot inside what follows it. Read in one pass. */
+export function looksLikeEmail(s: string): boolean {
+  const at = s.indexOf('@')
+  if (at < 1 || s.indexOf('@', at + 1) >= 0 || /\s/.test(s)) return false
+  const dot = s.lastIndexOf('.')
+  return dot > at + 1 && dot < s.length - 1
+}
+/** Text with whatever looks like a tag taken out, again until nothing is left that looks like one. */
+export function withoutTags(s: string): string {
+  for (;;) { const next = s.replace(/<[^>]*>/g, ''); if (next === s) return s; s = next }
+}
 /** The separate switches a leader can have, as ScoutsTracker had them. */
 export const PERMISSIONS = [
   'administer', // invite and remove people, change permissions
