@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { EVENT_KINDS, REPEAT_MAX, LED_BY, PROGRAM_AREAS, RISK_TIERS, type RiskTier, type BadgeDetail, type BadgeSummary, type EventInput, type EventPlanInput } from 'shared'
+import { EVENT_KINDS, REPEAT_MAX, LED_BY, PROGRAM_AREAS, RISK_TIERS, type RiskTier, type BadgeDetail, type BadgeSummary, type EventInput, type EventPlanInput, withoutTags } from 'shared'
 import { api, problemText } from '../api'
 import { toLocalInput } from '../lib/dates'
 import { useSession } from '../stores/session'
@@ -159,7 +159,7 @@ function drop(b: BadgeDetail) {
   all(b, false)
   picked.value = picked.value.filter((p) => p.id !== b.id)
 }
-const plain = (text: string) => text.replace(/\[\[?badge:[^\]|]*\|?([^\]]*)\]\]?/g, '$1').replace(/\*\*/g, '').replace(/<[^>]*>/g, '')
+const plain = (text: string) => withoutTags(text.replace(/\[\[?badge:[^\]|]*\|?([^\]]*)\]\]?/g, '$1').replace(/\*\*/g, ''))
 
 // A number input's v-model gives a number once typed in, '' when empty.
 const cents = (dollars: string | number) => (String(dollars).trim() ? Math.round(Number(dollars) * 100) : 0)

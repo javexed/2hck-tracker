@@ -10,7 +10,9 @@ const AGENT = { 'user-agent': 'troop-tracker/1.0', accept: 'application/json' }
  * the map would find a place of that name somewhere else.
  */
 export const waysToSay = (place: string) => {
-  const m = /^(.*?)\s*\((.+)\)\s*$/.exec(place.trim())
+  // "Name (where)": read by hand, in one pass.
+  const t = place.trim(), open = t.indexOf('(')
+  const m = open >= 0 && t.endsWith(')') && t.length - open > 2 ? [t, t.slice(0, open).trimEnd(), t.slice(open + 1, -1)] : null
   return [...new Set([place.trim(), ...(m ? (m[2]!.includes(',') ? [m[2]!, m[1]!] : [m[1]!]) : [])].filter((x) => x.length > 2))]
 }
 const km = (a: [number, number], b: [number, number]) => {

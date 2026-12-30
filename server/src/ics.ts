@@ -1,4 +1,5 @@
 // An event as a calendar file (RFC 5545), for the invitation email and "Add to my calendar".
+import { withoutTags } from 'shared'
 const TZ = 'America/Toronto'
 const esc = (s: string) => s.replace(/\\/g, '\\\\').replace(/\r?\n/g, '\\n').replace(/([,;])/g, '\\$1')
 const utc = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
@@ -6,7 +7,8 @@ const localDay = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: TZ }).re
 const dayAfter = (ymd: string) => new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8) + 1)).toISOString().slice(0, 10).replace(/-/g, '')
 /** Descriptions may be HTML (from ScoutsTracker): a calendar wants plain text. */
 export const plain = (html: string) =>
-  html.replace(/<\s*(br|\/p|\/li|\/h\d|\/tr)\s*\/?>/gi, '\n').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\n{3,}/g, '\n\n').trim()
+  // &amp; is read last, so that "&amp;lt;" stays the text "&lt;" and is not read twice.
+  withoutTags(html.replace(/<\s*(br|\/p|\/li|\/h\d|\/tr)\s*\/?>/gi, '\n')).replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\n{3,}/g, '\n\n').trim()
 // Lines are at most 75 octets; longer ones continue on a line that starts with a space.
 function fold(line: string) {
   const out: string[] = []

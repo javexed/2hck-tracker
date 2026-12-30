@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // Badge work: pick a badge, then tick which of its requirements this covers.
+import { withoutTags } from 'shared'
 import { computed, onMounted, ref } from 'vue'
 import type { BadgeDetail, BadgeSummary } from 'shared'
 import { api } from '../api'
@@ -29,7 +30,7 @@ function drop(b: BadgeDetail) {
   ids.value = ids.value.filter((r) => !own.has(r))
   picked.value = picked.value.filter((p) => p.id !== b.id)
 }
-const plain = (text: string) => text.replace(/\[\[?badge:[^\]|]*\|?([^\]]*)\]\]?/g, '$1').replace(/\*\*/g, '').replace(/<[^>]*>/g, '')
+const plain = (text: string) => withoutTags(text.replace(/\[\[?badge:[^\]|]*\|?([^\]]*)\]\]?/g, '$1').replace(/\*\*/g, ''))
 onMounted(async () => {
   catalogue.value = await api.badges().catch(() => [])
   for (const id of props.badgeIds) await addBadge(id)

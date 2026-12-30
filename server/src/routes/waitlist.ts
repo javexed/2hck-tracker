@@ -5,7 +5,7 @@ import type { FastifyPluginAsync } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import type { Kysely } from 'kysely'
-import { Problem, Waitlist, WaitlistInput, type Me } from 'shared'
+import { Problem, Waitlist, WaitlistInput, type Me, looksLikeEmail } from 'shared'
 import type { Database } from '../db.js'
 import type { Sealer } from '../crypto.js'
 import { audit, decidesForms, editsRoster, has, sectionOf, seesRoster, syncStay } from '../rules.js'
@@ -73,7 +73,7 @@ export function waitlistRoutes(db: Kysely<Database>, sealer: Sealer): FastifyPlu
         if (!w) return null
         const m = await tx.insertInto('member').values({ first_name: w.first_name, last_name: w.last_name, kind: 'youth', role: 'scout', status: 'active', birthdate: w.birthdate, joined_on: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Toronto' }), section_id: w.section_id }).returning('id').executeTakeFirstOrThrow()
         const contact = w.contact ? sealer.open<Contact>(w.contact) : null
-        if (contact?.email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact.email)) await tx.insertInto('member_viewer').values({ member_id: m.id, email: contact.email }).onConflict((oc) => oc.doNothing()).execute()
+        if (contact?.email && looksLikeEmail(contact.email)) await tx.insertInto('member_viewer').values({ member_id: m.id, email: contact.email }).onConflict((oc) => oc.doNothing()).execute()
         if (contact?.phone) await tx.updateTable('member').set({ private_details: sealer.seal([{ kind: 'phone', label: contact.name || 'Family', value: contact.phone }]) }).where('id', '=', m.id).execute()
         await tx.updateTable('waitlist').set({ status: 'joined', member_id: m.id, updated_at: new Date() }).where('id', '=', w.id).execute()
         return m.id

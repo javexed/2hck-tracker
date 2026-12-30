@@ -24,7 +24,7 @@ export function phoneOf(typed: string): string | null {
   return /^[2-9]\d{9}$/.test(ten) ? `+1${ten}` : null
 }
 export const pretty = (e164: string) => `${e164.slice(2, 5)}-${e164.slice(5, 8)}-${e164.slice(8)}`
-export const maskEmail = (email: string) => email.replace(/^(.).*(@.*)$/, '$1•••$2')
+export const maskEmail = (email: string) => { const at = email.lastIndexOf('@'); return at < 1 ? email : `${email[0]}•••${email.slice(at)}` }
 /** An email as it goes out: the message, who sent it, whom it is about, and how to answer. */
 export const emailBody = (body: string, from: string, about: string, as = 'for the Scouter team') => `${body}\n\n—\n${from}, ${as}${about ? `\nAbout: ${about}` : ''}\nReply to this email to reach the Scouter team.`
 export const maskPhone = (e164: string) => `•••-•••-${e164.slice(-4)}`

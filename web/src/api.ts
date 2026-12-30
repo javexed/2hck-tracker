@@ -165,6 +165,7 @@ export const api = {
   saveTemplate: (input: MessageTemplateInput) => call<MessageTemplate[]>('POST', 'templates', input),
   removeTemplate: (id: number) => call<MessageTemplate[]>('DELETE', `templates/${id}`),
   messaging: () => call<MessagingState>('GET', 'messaging'),
+  studioOn: () => call<{ on: boolean }>('GET', 'studio'),
   contact: () => call<ContactChoice>('GET', 'contact'),
   saveContact: (input: ContactChoiceInput) => call<ContactChoice>('PUT', 'contact', input),
   previewMessage: (audience: Audience) => call<MessagePreview>('POST', 'messages/preview', audience),

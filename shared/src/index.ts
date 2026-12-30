@@ -2,6 +2,48 @@
 // Fastify on the way in and used by Vue for its types.
 import { Type, type Static } from 'typebox'
 
+/** Whether this looks like an email address: one @, no spaces, a dot inside what follows it. Read in one pass. */
+export function looksLikeEmail(s: string): boolean {
+  const at = s.indexOf('@')
+  if (at < 1 || s.indexOf('@', at + 1) >= 0 || /\s/.test(s)) return false
+  const dot = s.lastIndexOf('.')
+  return dot > at + 1 && dot < s.length - 1
+}
+/**
+ * Text with whatever looks like a tag taken out: from each "<" to the next ">". Read once, by hand: what is kept
+ * before a "<" has none in it, so nothing left behind can make a tag, and no input makes it slow.
+ */
+export function withoutTags(s: string): string {
+  let out = ''
+  for (let i = 0; i < s.length; ) {
+    const open = s.indexOf('<', i)
+    if (open < 0) return out + s.slice(i)
+    const close = s.indexOf('>', open)
+    if (close < 0) return out + s.slice(i)
+    out += s.slice(i, open)
+    i = close + 1
+  }
+  return out
+}
+/**
+ * Text with every stretch from a start mark to its end mark taken out (an unclosed one goes to the end). Marks in
+ * lower case. through: the stretch runs on to this after the end mark (the ">" that closes "</script").
+ */
+export function withoutBlocks(s: string, from: string, to: string, through = ''): string {
+  let out = ''
+  const low = s.toLowerCase()
+  for (let i = 0; i < s.length; ) {
+    const open = low.indexOf(from, i)
+    if (open < 0) return out + s.slice(i)
+    out += s.slice(i, open)
+    const close = low.indexOf(to, open + from.length)
+    if (close < 0) return out
+    const end = through ? low.indexOf(through, close + to.length) : close + to.length
+    if (end < 0) return out
+    i = end + (through ? through.length : 0)
+  }
+  return out
+}
 /** The separate switches a leader can have, as ScoutsTracker had them. */
 export const PERMISSIONS = [
   'administer', // invite and remove people, change permissions

@@ -2,6 +2,7 @@
 // everything is escaped first, then only these become tags:
 //   **bold**  //italic//  [[https://… | text]]  lines starting with * (a list)
 // ScoutsTracker's own HTML (live-count spans) is dropped.
+import { withoutBlocks, withoutTags } from 'shared'
 
 const escape = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
@@ -34,7 +35,8 @@ export function richText(html: string): string {
       if (t === tag) break
     }
   }
-  const source = html.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/gi, '').replace(/<!--[\s\S]*?-->/g, '')
+  // Scripts, styles and comments go with all that is in them. (The tags that are kept are chosen one by one below.)
+  const source = withoutBlocks(withoutBlocks(withoutBlocks(html, '<!--', '-->'), '<script', '</script', '>'), '<style', '</style', '>')
   const tags = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/g
   let at = 0
   for (let m = tags.exec(source); m; m = tags.exec(source)) {
@@ -65,7 +67,7 @@ export function richText(html: string): string {
 
 export function markup(text: string): string {
   if (/<\/?(p|div|br|ul|ol|li|table|h[1-6])\b[^>]*>/i.test(text)) return richText(text)
-  const lines = text.replace(/<[^>]*>/g, '').replace(/\(\s*\)/g, '').split('\n')
+  const lines = withoutTags(text).replace(/\(\s*\)/g, '').split('\n')
   const out: string[] = []
   let list = false
   for (const raw of lines) {

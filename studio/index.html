@@ -75,7 +75,8 @@ const frame = $('frame')
 // The same studio is reached on the real tracker's address and on the preview's: which one this is decides what the frame shows.
 const mode = location.origin === new URL(CONFIG.preview).origin ? 'preview' : 'live'
 let path = new URLSearchParams(location.search).get('page') || '/', replyTo = null, last = ''
-if (!path.startsWith('/') || path.startsWith('//') || path.startsWith('/studio')) path = '/'
+// Only a page of this same site, whatever the address was made to look like.
+try { const u = new URL(path, location.origin); path = u.origin === location.origin && path.startsWith('/') && !/^\/[\/\\]/.test(path) && !u.pathname.startsWith('/studio') ? u.pathname + u.search + u.hash : '/' } catch { path = '/' }
 $('live').classList.toggle('on', mode === 'live'); $('preview').classList.toggle('on', mode === 'preview')
 frame.src = path
 const go = (m, page) => { if (m === mode && page) { path = page; frame.src = page; where() } else if (m !== mode) location.href = new URL(m === 'live' ? CONFIG.tracker : CONFIG.preview).origin + '/studio/?page=' + encodeURIComponent(page || path) }
