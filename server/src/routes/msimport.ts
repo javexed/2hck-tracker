@@ -13,7 +13,7 @@ import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import type { Kysely } from 'kysely'
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { Type } from 'typebox'
 import { MyScoutsDecide, MyScoutsStart, MyScoutsState, Problem } from 'shared'
 import type { Me } from 'shared'
@@ -271,8 +271,9 @@ export function myScoutsRoutes(db: Kysely<Database>, opts: MsImporter, sealer: S
     app.delete('/api/it/import/myscouts/scans/:id', { schema: { params: Type.Object({ id: Type.String({ pattern: '^[0-9TZ-]{10,40}$' }) }), response: { 200: MyScoutsState, 403: Problem, 404: Problem } } }, async (req, reply) => {
       if (!allowed(req)) return reply.code(403).send(no)
       // The name is checked by its pattern; and once more that it stays inside the folder of kept scans.
-      const scan = resolve(kept, req.params.id)
-      if (dirname(scan) !== resolve(kept) || !existsSync(join(scan, 'scan.json'))) return reply.code(404).send({ error: 'no such scan' })
+      const root = resolve(kept)
+      const scan = resolve(root, req.params.id)
+      if (!scan.startsWith(root + sep) || !existsSync(join(scan, 'scan.json'))) return reply.code(404).send({ error: 'no such scan' })
       await rm(scan, { recursive: true, force: true })
       await audit(db, req.me!, 'myscouts scan removed', { id: req.params.id })
       return shown()
