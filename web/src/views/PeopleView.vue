@@ -92,7 +92,7 @@ const linkable = computed(() => members.value.filter((m) => m.status === 'active
     </fieldset>
     <fieldset v-if="staff(f.role)">
       <legend>{{ f.role === 'leader' ? 'May also' : 'May' }}</legend>
-      <label v-for="p in PERMISSIONS.filter((x) => x !== 'senior' && (f.role !== 'leader' || !(LEADER_PERMISSIONS as readonly string[]).includes(x)))" :key="p" class="ui-check"><input v-model="f.permissions" type="checkbox" :value="p" :disabled="p === 'basic' && f.permissions.some((x) => NEEDS_BASIC.includes(x))" /><span>{{ PERMISSION_LABELS[p] }}</span></label>
+      <label v-for="p in PERMISSIONS.filter((x) => x !== 'senior' && (x !== 'studio' || session.studioHere) && (f.role !== 'leader' || !(LEADER_PERMISSIONS as readonly string[]).includes(x)))" :key="p" class="ui-check"><input v-model="f.permissions" type="checkbox" :value="p" :disabled="p === 'basic' && f.permissions.some((x) => NEEDS_BASIC.includes(x))" /><span>{{ PERMISSION_LABELS[p] }}</span></label>
     </fieldset>
     <p v-else-if="f.role === 'parent'" class="quiet small">A parent sees the youth whose family addresses include this one (set on each youth's page).</p>
     <p v-else-if="f.role === 'commissioner'" class="quiet small">Sees and approves Adventure Application Forms, and the calendar and badges. No roster or private details.</p>

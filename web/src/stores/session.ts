@@ -107,5 +107,5 @@ export const useSession = defineStore('session', () => {
     if (section.value) toast(`Now in ${section.value.name}`)
   })
 
-  return { sections, section, many, inSection, switchSection, suggests, words, names, roleLabel, hasFamily, testMessaging, tasks, countTasks, demo, resetDemo, realTester, answersFamilies, sendsMessages, opensStudio, me, problem, loaded, load, may, seesRoster, editsRoster, schedules, handlesMoney, decidesForms, seesForms }
+  return { sections, section, many, inSection, switchSection, suggests, words, names, roleLabel, hasFamily, testMessaging, studioHere, tasks, countTasks, demo, resetDemo, realTester, answersFamilies, sendsMessages, opensStudio, me, problem, loaded, load, may, seesRoster, editsRoster, schedules, handlesMoney, decidesForms, seesForms }
 })

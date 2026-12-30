@@ -72,35 +72,8 @@ services:
     security_opt: [no-new-privileges:true]
     profiles: [tunnel]
 
-  # The studio (see studio/server.mjs): the tracker in a frame with a chat for asking for changes.
-  # It has none of the tracker's secrets. Its builder port is only on this container's own address.
-  studio:
-    build: { context: ../studio }
-    image: tracker-studio:latest
-    environment:
-      ACCESS_TEAM_DOMAIN: ${ACCESS_TEAM_DOMAIN}
-      STUDIO_ACCESS_AUDS: ${ACCESS_AUD},${PREVIEW_ACCESS_AUD:-}
-      # On the real tracker's address, only those who administer it: the app is asked.
-      STUDIO_LIVE_AUD: ${ACCESS_AUD}
-      # Off unless set to "on": the Studio is then reached from the preview copy only.
-      STUDIO_ON_LIVE: ${STUDIO_ON_LIVE:-}
-      TRACKER_INSIDE_URL: http://app:3000
-      TRACKER_URL: ${TRACKER_URL:-}
-      PREVIEW_URL: ${PREVIEW_URL:-}
-      BUILDER_TOKEN: ${BUILDER_TOKEN:-}
-    volumes:
-      - studio:/data
-    ports:
-      - "127.0.0.1:3101:3101"
-    restart: unless-stopped
-    read_only: true
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    profiles: [studio]
-
 volumes:
   db:
-  studio:
   import:
 
 networks:

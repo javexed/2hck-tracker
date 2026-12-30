@@ -65,7 +65,7 @@ const removeFamily = async (email: string) => (await ask({ title: `Remove ${emai
       </div>
       <fieldset v-if="access.role === 'leader'">
         <legend>May</legend>
-        <label v-for="p in PERMISSIONS" :key="p" class="ui-check"><input v-model="own.permissions" type="checkbox" :value="p" :disabled="p === 'basic' && own.permissions.some((x) => NEEDS_BASIC.includes(x))" /><span>{{ PERMISSION_LABELS[p] }}</span></label>
+        <label v-for="p in PERMISSIONS.filter((x) => x !== 'studio' || session.studioHere)" :key="p" class="ui-check"><input v-model="own.permissions" type="checkbox" :value="p" :disabled="p === 'basic' && own.permissions.some((x) => NEEDS_BASIC.includes(x))" /><span>{{ PERMISSION_LABELS[p] }}</span></label>
       </fieldset>
       <div class="row">
         <UiButton type="submit" :disabled="busy">{{ access.own ? 'Save sign-in' : 'Let them sign in' }}</UiButton>

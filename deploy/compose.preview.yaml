@@ -1,4 +1,4 @@
-# The preview copy: the tracker as the studio's builder has changed it, with
+# The preview copy: a second copy of the tracker to try things on, with
 # made-up names only. Its own database and its own keys; reached through the
 # tracker's tunnel (it joins that network as "preview-app").
 #   docker compose -f compose.preview.yaml --env-file preview.env up -d --build
@@ -15,7 +15,6 @@ services:
       VIEW_AS: "on"
       MESSAGING: test
       DEMO: "on"
-      STUDIO_BUTTON: "on"
     depends_on:
       preview-db: { condition: service_healthy }
     restart: unless-stopped
