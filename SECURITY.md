@@ -14,6 +14,4 @@ This is a volunteer project: reports are read, but there is no promised time.
 - `DEV_EMAIL`, `VIEW_AS` and `MESSAGING=test` are for development and preview
   copies. `DEV_EMAIL` is refused when `NODE_ENV=production`.
 - Keep `DATA_KEY` and the database backups in different places.
-- The Studio lets the people allowed into it change the running code. It is off
-  by default; leave it off unless you mean that.
 - There is no rate limiting: Cloudflare is the only thing in front of it.
