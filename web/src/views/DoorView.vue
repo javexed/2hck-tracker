@@ -29,7 +29,7 @@ onBeforeUnmount(() => { clearInterval(timer); document.removeEventListener('visi
 const everyone = computed(() => e.value?.groups.flatMap((g) => g.people) ?? [])
 const signedIn = computed(() => everyone.value.filter((p) => p.here).length)
 const gone = computed(() => everyone.value.filter((p) => p.here && p.leftAt).length)
-const when = computed(() => e.value ? new Date(e.value.startsAt).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
+const when = computed(() => e.value ? new Date(e.value.startsAt).toLocaleString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '')
 </script>
 
 <template>

@@ -178,7 +178,8 @@ async function pdf(contacts: boolean) {
 <template>
   <RouterLink :to="forForm ? `/events/${id}/form` : `/events/${id}`" class="ui-back">← {{ forForm ? 'Activity form' : 'Event' }}</RouterLink>
   <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
-  <form v-if="event" class="form" @submit.prevent="save">
+  <UiNotice v-if="event && !session.schedules" tone="info">The emergency response plan is filled in by the Scouters.</UiNotice>
+  <form v-else-if="event" class="form" @submit.prevent="save">
     <UiPageHeading title="Emergency response plan" />
     <dl class="facts">
       <dt>Outing</dt><dd>{{ event.title }}</dd>

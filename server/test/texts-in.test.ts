@@ -1,5 +1,6 @@
 // Replies by text: YES/NO/MAYBE answers the question last asked, one member at a time; STOP ends texts; the rest goes to the inbox.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { sql } from 'kysely'
 import { setup } from './helpers.js'
 import { answerIn, listenOnce } from '../src/incoming.js'
 
@@ -170,5 +171,54 @@ describe('an invitation to an event for adults', () => {
     expect(mum).not.toBeNull()
     expect(await t.db.selectFrom('event_signup').select(['member_id', 'answer']).where('event_id', '=', earth).execute()).toEqual([{ member_id: mum, answer: 'yes' }])
     expect((await t.db.selectFrom('member').select('kind').where('id', '=', mum!).executeTakeFirstOrThrow()).kind).toBe('parent')
+  })
+})
+describe('a text that cannot be handled', () => {
+  // The queue as Amazon keeps it: what was not taken off is handed over again, with a count.
+  let held: { from: string; body: string; id: string; tries: number }[] = []
+  const queue = (async (url: string | URL | Request, init?: RequestInit) => {
+    const target = String((init?.headers as Record<string, string>)?.['x-amz-target'] ?? '')
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, string>
+    if (target === 'AmazonSQS.ReceiveMessage') {
+      for (const h of held) h.tries++
+      return new Response(JSON.stringify({ Messages: held.map((w) => ({ MessageId: w.id, ReceiptHandle: `h-${w.id}`, Attributes: { ApproximateReceiveCount: String(w.tries) }, Body: JSON.stringify({ originationNumber: w.from, messageBody: w.body, inboundMessageId: w.id }) })) }), { status: 200 })
+    }
+    if (target === 'AmazonSQS.DeleteMessage') { held = held.filter((w) => `h-${w.id}` !== body.ReceiptHandle); return new Response('{}', { status: 200 }) }
+    return fake(url, init)
+  }) as typeof fetch
+  const inbox = async (text: string) => (await t.db.selectFrom('thread_message').select('id').where('body', '=', text).execute()).length
+  const audits = async () => (await t.db.selectFrom('audit').select('detail').where('action', '=', 'text not handled').execute()).length
+  const breaks = async (on: boolean) => { await sql`delete from test_break`.execute(t.db); if (on) await sql`insert into test_break values (true)`.execute(t.db) }
+  beforeAll(async () => {
+    // Handling a marked text throws part-way, after it has been noted as seen, while the switch is on.
+    await sql`create table test_break (held boolean)`.execute(t.db)
+    await sql`create function test_break_text() returns trigger language plpgsql as $$ begin if new.body like 'BREAK%' and exists (select 1 from test_break) then raise exception 'handling broke'; end if; return new; end $$`.execute(t.db)
+    await sql`create trigger test_break_text before insert on thread_message for each row execute function test_break_text()`.execute(t.db)
+  })
+
+  it('does not hold up the texts behind it, and is read afresh when it comes again', async () => {
+    await breaks(true)
+    held = [{ from: MUM, body: 'BREAK this is a longer note for the Scouters', id: 'bad-1', tries: 0 }, { from: MUM, body: 'A second note for the Scouters please', id: 'good-1', tries: 0 }]
+    await expect(listenOnce(t.db, t.seal, 'off', queue, 0)).rejects.toThrow('handling broke')
+    expect(held.map((h) => h.id)).toEqual(['bad-1'])
+    expect(await inbox('A second note for the Scouters please')).toBe(1)
+    expect(await t.db.selectFrom('wire').select('id').where('provider_id', '=', 'bad-1').execute()).toEqual([])
+    await breaks(false)
+    expect(await listenOnce(t.db, t.seal, 'off', queue, 0)).toBe(1)
+    expect(held).toEqual([])
+    expect(await inbox('BREAK this is a longer note for the Scouters')).toBe(1)
+    expect(await audits()).toBe(0)
+  })
+  it('is taken off the queue after five tries, and noted', async () => {
+    await breaks(true)
+    held = [{ from: MUM, body: 'BREAK and this one never gets through', id: 'bad-2', tries: 0 }]
+    for (let n = 1; n <= 4; n++) {
+      await expect(listenOnce(t.db, t.seal, 'off', queue, 0)).rejects.toThrow('handling broke')
+      expect(held.length).toBe(1)
+    }
+    await expect(listenOnce(t.db, t.seal, 'off', queue, 0)).rejects.toThrow('handling broke')
+    expect(held).toEqual([])
+    expect(await audits()).toBe(1)
+    await breaks(false)
   })
 })

@@ -89,7 +89,7 @@ export async function checkAmazon(a: Amazon, f: Fetch = fetch): Promise<Outcome>
 
 // Texts that came in. Amazon puts each reply on a queue (SQS) of the project; the
 // tracker asks the queue, so nothing has to reach the tracker from outside.
-export interface TextIn { from: string; body: string; id: string; handle: string }
+export interface TextIn { from: string; body: string; id: string; handle: string; /** how many times the queue has handed it over */ tries: number }
 export const queueOk = (url: string) => /^https:\/\/sqs\.[a-z0-9-]+\.amazonaws\.com\/\d{12}\/[\w-]{1,80}$/.test(url)
 const queue = (a: Amazon, action: string, input: object, f: Fetch) =>
   call(a, 'sqs', new URL(a.smsIn!).host, 'POST', '/', { 'content-type': 'application/x-amz-json-1.0', 'x-amz-target': `AmazonSQS.${action}` }, JSON.stringify({ QueueUrl: a.smsIn, ...input }), f)
@@ -97,14 +97,14 @@ const queue = (a: Amazon, action: string, input: object, f: Fetch) =>
 /** Up to ten waiting texts; waits a few seconds for one when the queue is empty. Throws when the queue cannot be read. */
 export async function textsIn(a: Amazon, f: Fetch = fetch, waitSeconds = 10): Promise<TextIn[]> {
   if (!a.smsIn || !queueOk(a.smsIn)) return []
-  const r = await queue(a, 'ReceiveMessage', { MaxNumberOfMessages: 10, WaitTimeSeconds: waitSeconds }, f)
+  const r = await queue(a, 'ReceiveMessage', { MaxNumberOfMessages: 10, WaitTimeSeconds: waitSeconds, AttributeNames: ['ApproximateReceiveCount'] }, f)
   if (!r.ok) throw new Error(`Amazon queue: ${why(r.json, r.status)}`)
-  return ((r.json.Messages ?? []) as { MessageId?: string; ReceiptHandle?: string; Body?: string }[]).map((m) => {
+  return ((r.json.Messages ?? []) as { MessageId?: string; ReceiptHandle?: string; Body?: string; Attributes?: { ApproximateReceiveCount?: string } }[]).map((m) => {
     let j: Record<string, unknown> = {}
     try { j = JSON.parse(m.Body ?? '{}') as Record<string, unknown> } catch { /* not a text: taken off the queue unread */ }
     // Straight from Amazon, or wrapped by the topic when "raw delivery" is off.
     if (typeof j.Message === 'string') try { j = JSON.parse(j.Message) as Record<string, unknown> } catch { /* as above */ }
-    return { from: String(j.originationNumber ?? ''), body: String(j.messageBody ?? ''), id: String(j.inboundMessageId ?? m.MessageId ?? ''), handle: m.ReceiptHandle ?? '' }
+    return { from: String(j.originationNumber ?? ''), body: String(j.messageBody ?? ''), id: String(j.inboundMessageId ?? m.MessageId ?? ''), handle: m.ReceiptHandle ?? '', tries: Number(m.Attributes?.ApproximateReceiveCount) || 1 }
   })
 }
 export async function textDone(a: Amazon, handle: string, f: Fetch = fetch): Promise<void> {

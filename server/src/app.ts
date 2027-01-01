@@ -1,3 +1,4 @@
+import { DEMO_VISITOR } from './demotroop.js'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -26,7 +27,7 @@ import { proposalRoutes } from './routes/proposals.js'
 import { feeRoutes } from './routes/fees.js'
 import { formRoutes } from './routes/forms.js'
 import { consentRoutes } from './routes/consent.js'
-import { messageRoutes } from './routes/messages.js'
+import { messageRoutes, messenger } from './routes/messages.js'
 import { pushRoutes } from './routes/push.js'
 import { pushDue, type PushSend } from './push.js'
 import { inboxRoutes } from './routes/inbox.js'
@@ -82,6 +83,7 @@ export interface Deps {
 /** The signed-in address: from Cloudflare Access, or the development stand-in. */
 async function emailOf(req: FastifyRequest, deps: Deps): Promise<string | null> {
   if (deps.config.devEmail) return deps.config.devEmail
+  if (deps.config.publicDemo) return DEMO_VISITOR
   const token = req.headers['cf-access-jwt-assertion']
   if (typeof token !== 'string' || !token) return null
   return deps.verify(token).catch(() => null)
@@ -148,6 +150,8 @@ export async function buildApp(deps: Deps) {
     if (!routed(req).startsWith('/api/') || routed(req) === '/api/health') return
     const email = await emailOf(req, deps)
     if (!email) return reply.code(401).send({ error: 'not signed in' })
+    // A public demo: its settings can be looked at, not changed, and nothing is asked to reach outside it.
+    if (deps.config.publicDemo && req.method !== 'GET' && /^\/api\/(it|push)(\/|$)/.test(routed(req))) return reply.code(403).send({ error: 'This is a demo: these settings are for looking only.' })
     req.me = await lookUp(deps.db, email)
     if (!req.me) return reply.code(403).send({ error: `${email} is not on the list` })
     req.realMe = req.me
@@ -237,8 +241,7 @@ export async function buildApp(deps: Deps) {
   await app.register(badgeRoutes(deps.db))
   await app.register(progressRoutes(deps.db))
   await app.register(signoffRoutes(deps.db))
-  await app.register(eventRoutes(deps.db, deps.config.publicUrl))
-  await app.register(shiftRoutes(deps.db))
+  await app.register(eventRoutes(deps.db, deps.config.publicUrl, deps.config.messaging, () => kick()))
   await app.register(campRoutes(deps.db))
   await app.register(proposalRoutes(deps.db))
   await app.register(feeRoutes(deps.db))
@@ -253,6 +256,7 @@ export async function buildApp(deps: Deps) {
   app.decorate('sending', Promise.resolve(0))
   await app.register(formRoutes(deps.db, deps.config.messaging, deps.config.publicUrl, kick))
   await app.register(messageRoutes(deps.db, deps.sealer, deps.config.messaging, deps.config.publicUrl, kick))
+  await app.register(shiftRoutes(deps.db, () => messenger(deps.db, deps.sealer, deps.config.messaging, deps.config.publicUrl, kick), deps.config.publicUrl))
   await app.register(pushRoutes(deps.db, deps.sealer, deps.config.messaging, kick))
   await app.register(inboxRoutes(deps.db, deps.config.messaging, kick))
   await app.register(groupRoutes(deps.db, deps.config.messaging, deps.config.publicUrl, kick))
@@ -300,7 +304,7 @@ export async function buildApp(deps: Deps) {
   let build = ''
   if (deps.config.webDir) build = await readFile(join(deps.config.webDir, 'index.html')).then((b) => createHash('sha256').update([...new Set(b.toString('utf8').match(/\/assets\/[^"'\s>]+/g) ?? [])].sort().join(',')).digest('hex').slice(0, 12), () => '')
   app.get('/api/studio', { schema: { response: { 200: Type.Object({ on: Type.Boolean() }) } } }, async () => ({ on: !!deps.config.studioButton }))
-  app.get('/api/version', { schema: { response: { 200: Type.Object({ build: Type.String() }) } } }, async () => ({ build }))
+  app.get('/api/version', { schema: { response: { 200: Type.Object({ build: Type.String(), signOut: Type.Boolean() }) } } }, async () => ({ build, signOut: !!deps.config.accessTeamDomain && !deps.config.publicDemo }))
 
   if (deps.config.webDir) {
     // The page itself is always asked for again, so an update is seen at once; its files have names that change.

@@ -208,6 +208,7 @@ async function send() {
       <summary>Who gets it <span class="count">{{ preview.people }} of {{ preview.everyone.length }}</span></summary>
       <label v-for="m in preview.everyone" :key="m.id" class="ui-check"><input type="checkbox" :checked="!f.exceptIds.includes(m.id)" @change="leaveOut(m.id, !($event.target as HTMLInputElement).checked)" /><span>{{ m.name }}</span></label>
     </details>
+    <UiNotice v-if="!previewProblem && preview?.alone.length" tone="warn">{{ preview.alone.join(', ') }} {{ preview.alone.length === 1 ? 'has' : 'have' }} no parent or guardian address on file. The section’s other Scouters get a copy, so that no Scouter writes to a youth alone.</UiNotice>
     <details v-if="!previewProblem && preview?.unreachable.length" class="unreachable">
       <summary>{{ preview.unreachable.length }} {{ preview.unreachable.length === 1 ? 'person has' : 'people have' }} no address on file and will not get this</summary>
       <ul><li v-for="n in preview.unreachable" :key="n">{{ n }}</li></ul>

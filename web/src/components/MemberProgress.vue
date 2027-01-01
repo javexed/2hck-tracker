@@ -6,7 +6,7 @@ import { api } from '../api'
 import { day } from '../lib/dates'
 import { useSession } from '../stores/session'
 
-const props = defineProps<{ memberId: number }>()
+const props = defineProps<{ memberId: number; /** On the scout's own page, which is already called My badges. */ own?: boolean }>()
 const progress = ref<MemberProgress | null>(null)
 onMounted(async () => {
   progress.value = await api.progress(props.memberId).catch(() => null)
@@ -19,8 +19,8 @@ const link = (badgeId: string) => `/members/${props.memberId}/badges/${badgeId}`
 
 <template>
   <section v-if="progress && (progress.top || progress.oas.length || progress.badges.length || progress.serviceHours)" aria-label="Badges" class="progress">
-    <h2>Badges</h2>
-    <p class="quiet">{{ progress.stages }} OAS stages<template v-if="progress.nights"> · {{ progress.nights }} nights at camp</template><template v-if="progress.hikes"> · {{ progress.hikes }} hikes</template><template v-if="progress.serviceHours"> · {{ progress.serviceHours }} service hours</template></p>
+    <h2 v-if="!own">Badges</h2>
+    <p class="quiet">{{ progress.stages }} outdoor skill {{ progress.stages === 1 ? 'stage' : 'stages' }}<template v-if="progress.nights"> · {{ progress.nights }} nights at camp</template><template v-if="progress.hikes"> · {{ progress.hikes }} hikes</template><template v-if="progress.serviceHours"> · {{ progress.serviceHours }} service hours</template></p>
 
     <div v-if="progress.top" class="trail" :data-section="session.section?.key" :aria-label="`The trail to the ${progress.top.name}`">
       <div class="trail-head">
@@ -45,7 +45,7 @@ const link = (badgeId: string) => `/members/${props.memberId}/badges/${badgeId}`
             <span v-for="n in 9" :key="n" class="pip" :class="{ on: n <= s.stage }" aria-hidden="true"></span>
           </td>
           <td>
-            <RouterLink v-if="s.next" :to="link(s.next.badgeId)">Stage {{ s.next.stage }}: {{ s.next.done }} of {{ s.next.total }}</RouterLink>
+            <RouterLink v-if="s.next" :to="link(s.next.badgeId)" class="next-stage">Stage {{ s.next.stage }}: {{ s.next.done }} of {{ s.next.total }}</RouterLink>
             <span v-else class="quiet">Complete</span>
           </td>
         </tr>

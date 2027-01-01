@@ -12,6 +12,7 @@ import MemberAccess from '../components/MemberAccess.vue'
 import MemberNotes from '../components/MemberNotes.vue'
 import MemberPhoto from '../components/MemberPhoto.vue'
 import { useSession } from '../stores/session'
+import { day } from '../lib/dates'
 import { toast } from '../lib/toast'
 import { UiButton, UiCheck, UiField, UiInput, UiNotice, UiPageHeading, ask } from '../ui'
 
@@ -126,6 +127,8 @@ async function leave(sectionId: number, name: string) {
   busy.value = false
 }
 
+/** A date kept without a time, as people read it. */
+const asDay = (d: string) => day(`${d}T12:00:00`)
 const addDetail = (kind: PrivateDetail['kind']) => (form.value.privateDetails ??= []).push({ kind, label: '', value: '' })
 </script>
 
@@ -134,12 +137,12 @@ const addDetail = (kind: PrivateDetail['kind']) => (form.value.privateDetails ??
   <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
 
   <template v-if="!editing && member">
-    <UiPageHeading :title="`${member.firstName} ${member.lastName}`">
+    <UiPageHeading :title="scout ? 'My badges' : `${member.firstName} ${member.lastName}`">
       <template #icon><MemberPhoto :key="`photo-${member.id}`" :member-id="member.id" :has="!!member.hasPhoto" :may-change="!!member.photoEdit" /></template>
       <UiButton v-if="canEdit" @click="edit">Edit</UiButton>
       <UiButton v-else-if="familyEdit" @click="edit">Update contact and health details</UiButton>
     </UiPageHeading>
-    <MemberProgress v-if="scout" :key="member.id" :member-id="member.id" />
+    <MemberProgress v-if="scout" own :key="member.id" :member-id="member.id" />
     <component :is="scout ? 'details' : 'div'" class="about">
     <summary v-if="scout">My details</summary>
     <dl class="facts">
@@ -156,10 +159,10 @@ const addDetail = (kind: PrivateDetail['kind']) => (form.value.privateDetails ??
         </dd>
       </template>
       <template v-if="member.status !== 'active'"><dt>Status</dt><dd>{{ STATUS_LABELS[member.status] }}</dd></template>
-      <template v-if="member.birthdate"><dt>Born</dt><dd>{{ member.birthdate }}</dd></template>
-      <template v-if="member.joinedOn"><dt>Joined</dt><dd>{{ member.joinedOn }}</dd></template>
-      <template v-if="member.leftOn"><dt>Left</dt><dd>{{ member.leftOn }}</dd></template>
-      <template v-if="member.scoutingSince"><dt>In Scouting since</dt><dd>{{ member.scoutingSince }}</dd></template>
+      <template v-if="member.birthdate"><dt>Born</dt><dd>{{ asDay(member.birthdate) }}</dd></template>
+      <template v-if="member.joinedOn"><dt>Joined</dt><dd>{{ asDay(member.joinedOn) }}</dd></template>
+      <template v-if="member.leftOn"><dt>Left</dt><dd>{{ asDay(member.leftOn) }}</dd></template>
+      <template v-if="member.scoutingSince"><dt>In Scouting since</dt><dd>{{ asDay(member.scoutingSince) }}</dd></template>
       <template v-if="member.membershipNumber"><dt>Membership no.</dt><dd>{{ member.membershipNumber }}</dd></template>
       <template v-if="member.registration"><dt>MyScouts</dt><dd>{{ [member.registration.status, member.registration.year, member.registration.renewedNextYear === true ? 'renewed for next year' : member.registration.renewedNextYear === false ? 'not renewed for next year' : ''].filter(Boolean).join(', ') }} <span class="quiet">(as of {{ member.registration.seenOn }})</span></dd></template>
       <template v-if="member.kind === 'youth'"><dt>Photo consent</dt><dd>{{ member.photoConsent ? 'Yes' : 'No' }}</dd></template>

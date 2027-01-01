@@ -27,27 +27,27 @@ describe('the demo', () => {
     expect([d.on, d.mayReset, !!d.meeting, !!d.camp, !!d.thread, !!d.proposal]).toEqual([true, false, true, true, true, true])
     const meeting = await t.db.selectFrom('event').select(['starts_at', 'ends_at']).where('id', '=', d.meeting).executeTakeFirstOrThrow()
     expect(meeting.starts_at.getTime() < Date.now() && meeting.ends_at!.getTime() > Date.now()).toBe(true)
-    expect([await count('event'), await count('event_shift'), await count('thread'), await count('event_proposal'), await count('ledger_entry'), await count('equipment'), await count('equipment_loan')]).toEqual([5, 17, 1, 1, 3, 4, 2])
+    expect([await count('event'), await count('event_shift'), await count('thread'), await count('event_proposal'), await count('ledger_entry'), await count('equipment'), await count('equipment_loan')]).toEqual([6, 22, 1, 1, 3, 4, 2])
     // The pages that show it answer.
     expect((await t.as('leader@example.com', 'GET', `/api/events/${d.camp}/shifts`)).json().shifts.map((s: { title: string }) => s.title)).toContain('Bring a tarp')
     expect((await t.as('leader@example.com', 'GET', '/api/seacan')).json().loans.filter((l: { overdue: boolean }) => l.overdue).length).toBe(1)
     expect((await t.as('leader@example.com', 'GET', '/api/threads')).json().length).toBe(1)
     // Run again while the meeting is on: nothing is made twice.
     await keepDemo(t.db)
-    expect(await count('event')).toBe(5)
+    expect(await count('event')).toBe(6)
   })
   it('is reset by a tester: the same things again, and what others made is left', async () => {
     expect((await t.as('leader@example.com', 'POST', '/api/demo/reset')).statusCode).toBe(403)
     const before = (await t.as('kev@example.com', 'GET', '/api/demo')).json()
     const after = (await t.as('kev@example.com', 'POST', '/api/demo/reset')).json()
     expect(after.camp).not.toBe(before.camp)
-    expect([await count('event'), await count('event_shift'), await count('thread'), await count('equipment'), await count('equipment_loan')]).toEqual([5, 17, 1, 4, 2])
+    expect([await count('event'), await count('event_shift'), await count('thread'), await count('equipment'), await count('equipment_loan')]).toEqual([6, 22, 1, 4, 2])
     // Before a step is tried: nothing is remade while it is all there, and the youth and family to try it as are named.
     expect((await t.as('leader@example.com', 'POST', '/api/demo/ready')).statusCode).toBe(403)
     const ready = (await t.as('kev@example.com', 'POST', '/api/demo/ready')).json()
     expect([ready.meeting, ready.camp, !!ready.youth, !!ready.sheet, !!ready.adults]).toEqual([after.meeting, after.camp, true, true, true])
     // The demo's events are open for answers, and a section with no way to pay gets a made-up e-transfer address, taken away again on reset.
-    expect((await t.db.selectFrom('event').select('id').where('title', 'like', 'Demo:%').where('signups_open', '=', true).execute()).length).toBe(3)
+    expect((await t.db.selectFrom('event').select('id').where('title', 'like', 'Demo:%').where('signups_open', '=', true).execute()).length).toBe(4)
     expect([await count('payment_account'), await count('etransfer_notice')]).toEqual([1, 1])
     expect((await t.db.selectFrom('event').select('title').where('title', '=', 'Their own').execute()).length).toBe(1)
   })

@@ -48,7 +48,7 @@ const groups = computed(() =>
 <template>
   <UiPageHeading :title="session.seesRoster ? 'Members' : 'My family'">
     <UiButton v-if="session.seesRoster || session.decidesForms" variant="soft" to="/waitlist">Waiting list</UiButton>
-    <UiButton v-if="session.editsRoster" to="/rollover">Year roll-over</UiButton>
+    <UiButton v-if="session.editsRoster" variant="soft" to="/rollover">Year roll-over</UiButton>
     <UiButton v-if="session.editsRoster" to="/members/new">Add member</UiButton>
   </UiPageHeading>
   <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>

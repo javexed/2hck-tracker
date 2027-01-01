@@ -98,6 +98,9 @@ const withdraw = async () => (await ask({ title: 'Withdraw this suggestion?', bo
   await router.replace('/')
 })
 
+/** Whether a suggestion being changed already says more than the idea: then all of it shows. */
+const planned = !!props.id
+
 // The leader's answer.
 const note = ref('')
 const decide = (decision: 'approve' | 'return' | 'decline') => run(async () => {
@@ -157,9 +160,9 @@ const decide = (decision: 'approve' | 'return' | 'decline') => run(async () => {
   <!-- Filling it in: a scout. -->
   <form v-else-if="editing" class="form" @submit.prevent="send">
     <UiPageHeading :title="p ? 'Change your suggestion' : 'Suggest an event'" />
-    <p class="quiet">Plan it as far as you can. A Scouter reads it and approves it, or writes back with what to change. Only you and the Scouters see it until then.</p>
+    <p class="quiet">Tell us your idea. A Scouter says yes, or writes back with what to change.</p>
     <UiNotice v-if="p?.note" tone="info"><strong>{{ p.decidedBy || 'A Scouter' }} wrote:</strong> {{ p.note }}</UiNotice>
-    <UiInput v-model="f.title" maxlength="120" placeholder="Canoe day on the river" label="What is it called?" :required="false" />
+    <UiInput v-model="f.title" maxlength="120" placeholder="Canoe day on the river" label="What is it called?" required />
     <UiField v-slot="fl" label="What kind of thing?"><select :id="fl.id" class="ui-input" v-model="f.kind"><option v-for="k in KINDS" :key="k" :value="k">{{ k }}</option></select></UiField>
     <div class="row">
       <UiInput v-model="f.date" type="date" required label="Day" />
@@ -169,27 +172,30 @@ const decide = (decision: 'approve' | 'return' | 'decline') => run(async () => {
     </div>
     <UiCheck v-model="f.many">More than one day</UiCheck>
     <UiInput v-model="f.location" maxlength="200" label="Where?" :required="false" />
-    <UiTextarea v-model="f.why" :rows="3" maxlength="1000" placeholder="What we will learn or get out of it" label="Why should we do it?" :required="false" />
-    <UiInput v-model="f.cost" inputmode="decimal" placeholder="0" :label="`Cost for each ${session.words.youth}, in dollars`" :required="false" />
-    <UiTextarea v-model="f.leads" :rows="3" maxlength="1000" placeholder="One line each: who, and what they look after" label="Who leads which part?" :required="false" />
-    <UiTextarea v-model="f.bring" :rows="4" maxlength="2000" label="What to bring, one thing a line" :required="false" />
-    <fieldset>
-      <legend>Timetable</legend>
-      <div v-for="(t, i) in f.timetable" :key="i" class="row tight">
-        <select class="ui-input" v-if="dayNames.length > 1" v-model.number="t.day" aria-label="Day"><option v-for="(d, n) in dayNames" :key="n" :value="n">{{ d }}</option></select>
-        <input class="ui-input" v-model="t.starts" type="time" aria-label="Time" />
-        <span class="grow"><input class="ui-input" v-model="t.title" maxlength="120" aria-label="What happens" placeholder="What happens" /></span>
-        <UiButton variant="link" class="small" @click="f.timetable.splice(i, 1)">Remove</UiButton>
-      </div>
-      <UiButton variant="soft" class="small" @click="f.timetable.push({ day: 0, starts: f.timetable.at(-1)?.starts ?? f.start, title: '' })">Add a line</UiButton>
-    </fieldset>
-    <fieldset>
-      <legend>What it helps with</legend>
-      <div class="areas" role="group" aria-label="Program Areas">
-        <label v-for="a in PROGRAM_AREAS" :key="a.id" class="ui-check"><input v-model="f.areas" type="checkbox" :value="a.id" /><span>{{ a.name }}</span></label>
-      </div>
-      <BadgePicker v-model="f.requirementIds" :badge-ids="[...new Set(p?.requirements.map((r) => r.badgeId) ?? [])]" />
-    </fieldset>
+    <UiTextarea v-model="f.why" :rows="3" maxlength="1000" placeholder="What we will learn or get out of it" label="Why should we do it?" required />
+    <details class="more-plan" :open="planned">
+      <summary>Add more of the plan, if you have it</summary>
+      <UiInput v-model="f.cost" inputmode="decimal" placeholder="0" :label="`Cost for each ${session.words.youth}, in dollars`" :required="false" />
+      <UiTextarea v-model="f.leads" :rows="3" maxlength="1000" placeholder="One line each: who, and what they look after" label="Who leads which part?" :required="false" />
+      <UiTextarea v-model="f.bring" :rows="4" maxlength="2000" label="What to bring, one thing a line" :required="false" />
+      <fieldset>
+        <legend>Timetable</legend>
+        <div v-for="(t, i) in f.timetable" :key="i" class="row tight">
+          <select class="ui-input" v-if="dayNames.length > 1" v-model.number="t.day" aria-label="Day"><option v-for="(d, n) in dayNames" :key="n" :value="n">{{ d }}</option></select>
+          <input class="ui-input" v-model="t.starts" type="time" aria-label="Time" />
+          <span class="grow"><input class="ui-input" v-model="t.title" maxlength="120" aria-label="What happens" placeholder="What happens" /></span>
+          <UiButton variant="link" class="small" @click="f.timetable.splice(i, 1)">Remove</UiButton>
+        </div>
+        <UiButton variant="soft" class="small" @click="f.timetable.push({ day: 0, starts: f.timetable.at(-1)?.starts ?? f.start, title: '' })">Add a line</UiButton>
+      </fieldset>
+      <fieldset>
+        <legend>What it helps with</legend>
+        <div class="areas" role="group" aria-label="Program Areas">
+          <label v-for="a in PROGRAM_AREAS" :key="a.id" class="ui-check"><input v-model="f.areas" type="checkbox" :value="a.id" /><span>{{ a.name }}</span></label>
+        </div>
+        <BadgePicker v-model="f.requirementIds" :badge-ids="[...new Set(p?.requirements.map((r) => r.badgeId) ?? [])]" />
+      </fieldset>
+    </details>
     <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
     <div class="row tight">
       <UiButton type="submit" :disabled="busy">Send to the Scouters</UiButton>

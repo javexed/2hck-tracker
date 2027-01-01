@@ -14,7 +14,7 @@ import { eventIcs, icsName } from '../ics.js'
 import type { Sealer } from '../crypto.js'
 import { approves } from 'shared'
 import { audit, has, inSection, sectionOf, sendsMessages, writesTo } from '../rules.js'
-import { switchedOn } from '../sender.js'
+import { emailOut, switchedOn } from '../sender.js'
 import { startAsks, takesAnswers } from '../incoming.js'
 
 /** A North American number as +1XXXXXXXXXX, or null when it is not one. */
@@ -96,6 +96,8 @@ export function messenger(db: Kysely<Database>, sealer: Sealer, mode: 'off' | 't
     const byEmail = new Map<string, Set<string>>()
     const idsOf = new Map<string, Set<number>>()
     const reached = new Set<number>()
+    /** Youth with an adult (a parent or guardian) reached along with them. */
+    const withAdult = new Set<number>()
     if (ids.length) {
       const nameOf = new Map(members.map((m) => [m.id, m.name]))
       const youth = new Set(members.filter((m) => m.kind === 'youth').map((m) => m.id))
@@ -117,6 +119,7 @@ export function messenger(db: Kysely<Database>, sealer: Sealer, mode: 'off' | 't
         idsOf.set(r.email, (idsOf.get(r.email) ?? new Set()).add(r.member_id))
         reached.add(r.member_id)
       }
+      for (const p of parents) if (![...own, ...signIns].some((o) => o.member_id === p.member_id && o.email === p.email)) withAdult.add(p.member_id)
     }
     const emails = [...byEmail.keys()]
     const prefs = emails.length ? await db.selectFrom('contact_preference').selectAll().where('email', 'in', emails).execute() : []
@@ -125,7 +128,8 @@ export function messenger(db: Kysely<Database>, sealer: Sealer, mode: 'off' | 't
       const p = prefOf.get(email)
       return { email, about: [...byEmail.get(email)!].sort(), aboutIds: [...idsOf.get(email)!], sms: p?.phone ? p.sms : 'none', phone: p?.phone ? sealer.open<string>(p.phone) : null, reminders: p?.reminders ?? 'on', digest: p?.digest ?? false, quiet: p?.quiet ?? true }
     })
-    return { list, unreachable: members.filter((m) => !reached.has(m.id)).map((m) => m.name) }
+    // Two-Scouter rule: a youth reached with no parent or guardian alongside would be written to alone.
+    return { list, unreachable: members.filter((m) => !reached.has(m.id)).map((m) => m.name), alone: members.filter((m) => m.kind === 'youth' && reached.has(m.id) && !withAdult.has(m.id)).map((m) => m.name) }
   }
   const texted = (r: Recipient, urgent: boolean) => r.sms === 'all' || (urgent && r.sms === 'urgent')
 
@@ -134,7 +138,7 @@ export function messenger(db: Kysely<Database>, sealer: Sealer, mode: 'off' | 't
     const found = await membersOf(b.audience, section)
     if (typeof found === 'string') return { error: found }
     const adultsEvent = b.inviteEventId && (await db.selectFrom('event').select('adults_only').where('id', '=', b.inviteEventId).executeTakeFirst())?.adults_only ? b.inviteEventId : null
-    const everyone = (await recipients(found.members, adultsEvent)).list
+    const { list: everyone, alone } = await recipients(found.members, adultsEvent)
     // A reminder the tracker sends by itself goes as each person chose under "How to reach me": not at all, or by email only.
     const list = by.reminder ? everyone.filter((r) => r.reminders !== 'off').map((r) => (r.reminders === 'email' ? { ...r, sms: 'none' as const } : r)) : everyone
     if (!list.length) return { error: 'Nobody in that group has an address on file.' }
@@ -184,6 +188,12 @@ export function messenger(db: Kysely<Database>, sealer: Sealer, mode: 'off' | 't
     })
     // A notification on the phones of those who switched them on: the subject and a first line, opening the event or the tracker.
     if (via !== 'sms') await queuePush(db, list.map((r) => ({ email: r.email, quiet: r.quiet })), { title: `${b.urgent ? 'URGENT: ' : ''}${b.subject.trim()}`, body: `${by.name}: ${b.body.trim().replace(/\s+/g, ' ')}`, url: invited ? `/events/${invited.id}` : '/' }, mode, b.urgent, now)
+    // A Scouter never writes to a youth alone: with no parent on file, the section's other Scouters get a copy.
+    if (by.me && !by.reminder && alone.length && via !== 'sms') {
+      const others = await db.selectFrom('person').innerJoin('member', 'member.id', 'person.member_id').select('person.email')
+        .where('person.role', '=', 'leader').where('person.active', '=', true).where('person.id', '<>', by.me.id).where(inSection(db, section)).execute()
+      await emailOut(db, mode, others.map((o) => o.email), `Copy: ${b.subject.trim()}`, `${by.name} sent this to ${alone.join(', ')}, who ${alone.length === 1 ? 'has' : 'have'} no parent or guardian address on file. You are copied so that no Scouter writes to a youth alone.\n\n${b.body.trim()}`)
+    }
     await audit(db, by.me, 'message sent', { message: id, audience: found.label, addresses: list.length, held: mode !== 'test' && !on.email && !on.sms })
     kick()
     return { id }
@@ -268,10 +278,10 @@ export function messageRoutes(db: Kysely<Database>, sealer: Sealer, mode: 'off' 
       if (!writesTo(req.me!, req.body.kind)) return reply.code(403).send(no)
       const found = await membersOf(req.body, sectionOf(req.me!))
       if (typeof found === 'string') return reply.code(400).send({ error: found })
-      const { list, unreachable } = await recipients(found.members)
+      const { list, unreachable, alone } = await recipients(found.members)
       return {
         label: found.label, people: found.members.length, emails: list.length,
-        texts: list.filter((r) => texted(r, false)).length, textsIfUrgent: list.filter((r) => texted(r, true)).length, unreachable, everyone: found.everyone,
+        texts: list.filter((r) => texted(r, false)).length, textsIfUrgent: list.filter((r) => texted(r, true)).length, unreachable, alone, everyone: found.everyone,
       }
     })
 

@@ -2,18 +2,23 @@
 // An event's sign-up sheet: shifts (time slots) and slots with no time (something to bring, a job).
 // A family signs up its own with one tap and may add a few words; a Scouter who sees the roster adds anyone;
 // those who plan events set the sheet.
+// A sheet can instead take offers: a family ticks every place it could take, and whoever plans events sets the
+// schedule from them (by hand, or from a suggestion) and sends it. After that the open places are first come, first served.
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { ShiftFor, Shifts } from 'shared'
 import { api, problemText } from '../api'
 import { toLocalInput } from '../lib/dates'
 import { UiButton, UiCheck, UiInput, UiNotice, UiSegmented, UiSelect, UiTag, ask, toast } from '../ui'
 
-const props = defineProps<{ eventId: number; startsAt: string; endsAt: string | null }>()
+/** sections: the sections the event is for, when more than one: a place can then be kept for one of them. */
+const props = defineProps<{ eventId: number; startsAt: string; endsAt: string | null; sections?: { id: number; name: string }[] }>()
+const SECTIONS = computed(() => [{ value: 0, label: 'Every section' }, ...(props.sections ?? []).map((x) => ({ value: x.id, label: x.name }))])
+const sectionName = (id: number | null) => (props.sections ?? []).find((x) => x.id === id)?.name ?? ''
 const s = ref<Shifts | null>(null)
 const problem = ref('')
 const busy = ref(false)
 onMounted(async () => {
-  try { s.value = await api.shifts(props.eventId) } catch (e) { problem.value = problemText(e) }
+  try { s.value = await api.shifts(props.eventId); if (s.value.decided && s.value.may.manage) view.value = 'list' } catch (e) { problem.value = problemText(e) }
   // Arriving by a link to the sheet: bring it into view once it is there.
   if (location.hash === '#sign-up-sheet') { await nextTick(); document.getElementById('sign-up-sheet')?.scrollIntoView({ block: 'start' }) }
 })
@@ -23,16 +28,53 @@ async function run(action: () => Promise<Shifts>, said?: string) {
 }
 
 type Shift = Shifts['shifts'][number]
-const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
-const dayOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' })
+/** On a block, where there is little room: 9, 9:30. The hours down the side say which half of the day. */
+const brief = (iso: string) => clock(iso).replace(/:00/, '').replace(/\s*[ap]\.?m\.?/i, '')
+const dayOf = (iso: string) => new Date(iso).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' })
 const hours = (x: { startsAt: string | null; endsAt: string | null }) => (x.startsAt && x.endsAt ? Math.round(((Date.parse(x.endsAt) - Date.parse(x.startsAt)) / 3600000) * 4) / 4 : 0)
 const manyDays = computed(() => new Set((s.value?.shifts ?? []).flatMap((x) => (x.startsAt ? [dayOf(x.startsAt)] : []))).size > 1)
 const when = (x: Shift) => (x.startsAt && x.endsAt ? `${manyDays.value ? `${dayOf(x.startsAt)}, ` : ''}${clock(x.startsAt)} to ${clock(x.endsAt)} · ${hours(x)} h` : '')
+/** Offers are being taken: nothing is promised yet. */
+const collecting = computed(() => !!s.value?.decided && !s.value.publishedAt)
+/** This person sets the schedule of a sheet that takes offers. */
+const setting = computed(() => !!s.value?.decided && s.value.may.manage)
+/** Sees everyone on the sheet (a Scouter), not only their own. */
+const seesAll = computed(() => !!s.value && (s.value.may.manage || s.value.pick.some((p) => !p.own)))
+/** A family that is offering is shown what is needed, not a draft. */
+const offering = computed(() => collecting.value && !seesAll.value)
 const full = (x: Shift) => x.wanted > 0 && x.taken >= x.wanted
-const places = (x: Shift) => (x.wanted ? `${x.taken} of ${x.wanted}` : `${x.taken} signed up`)
+const places = (x: Shift) => (offering.value ? (x.wanted ? `${x.wanted} needed` : 'Any number') : x.wanted ? `${x.taken} of ${x.wanted}` : `${x.taken} signed up`)
 const own = computed(() => s.value?.pick.filter((p) => p.own) ?? [])
-const others = (x: Shift) => s.value?.pick.filter((p) => !p.own && fits(x, p) && !x.people.some((o) => o.memberId === p.memberId)) ?? []
-const isOn = (x: Shift, memberId: number) => x.people.some((p) => p.memberId === memberId)
+const others = (x: Shift) => s.value?.pick.filter((p) => !p.own && fits(x, p) && !x.people.some((o) => o.memberId === p.memberId) && !(setting.value ? false : x.offers.some((o) => o.memberId === p.memberId))) ?? []
+const offered = (x: Shift, memberId: number) => x.offers.some((p) => p.memberId === memberId)
+const isOn = (x: Shift, memberId: number) => x.people.some((p) => p.memberId === memberId) || offered(x, memberId)
+const assign = (x: Shift, memberId: number, on: boolean) => run(() => api.shiftAssign(props.eventId, x.id, memberId, on))
+/** Someone else is added: put on the place by whoever sets the schedule, signed up (or offered) otherwise. */
+const addOther = (x: Shift, memberId: number) => (setting.value ? assign(x, memberId, true) : sign(x, memberId, true))
+/** Taken off a place: by whoever sets the schedule, or by the family while it may. */
+const takeOff = (x: Shift, memberId: number) => (setting.value ? assign(x, memberId, false) : sign(x, memberId, false))
+/** A family cannot drop a place once the schedule is sent. */
+const mayTakeOff = computed(() => !!s.value && (s.value.may.manage || (s.value.may.signUp && !s.value.decided)))
+// Setting the schedule.
+const everyone = computed(() => { const by = new Map<number, string>(); for (const x of s.value?.shifts ?? []) for (const p of [...x.people, ...x.offers]) by.set(p.memberId, p.name); return by })
+const placed = computed(() => new Set((s.value?.shifts ?? []).flatMap((x) => x.people.map((p) => p.memberId))))
+const unplaced = computed(() => [...everyone.value].filter(([id]) => !placed.value.has(id)).map(([, name]) => name).sort())
+const openPlaces = computed(() => (s.value?.shifts ?? []).reduce((n, x) => n + (x.wanted ? Math.max(0, x.wanted - x.taken) : 0), 0))
+const anyPlaced = computed(() => placed.value.size > 0)
+const sentOn = computed(() => (s.value?.publishedAt ? new Date(s.value.publishedAt).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric' }) : ''))
+const unreached = ref<string[]>([])
+async function send() {
+  const first = collecting.value
+  if (!(await ask(first
+    ? { title: 'Send the schedule?', body: 'Each family is told which places they have, and those not needed are thanked. After this, families take the places still open themselves.', yes: 'Send' }
+    : { title: 'Send the changes?', body: `${s.value!.toTell === 1 ? 'One person is' : `${s.value!.toTell} people are`} told what they are on now.`, yes: 'Send' }))) return
+  busy.value = true; problem.value = ''
+  try { const r = await api.shiftsSend(props.eventId); s.value = r.sheet; unreached.value = r.unreached; toast(r.told ? `Sent to ${r.told === 1 ? 'one person' : `${r.told} people`}.` : 'Nobody needed telling.') } catch (e) { problem.value = problemText(e) } finally { busy.value = false }
+}
+async function startAgain() {
+  if (await ask({ title: 'Start again?', body: 'Everyone comes off their places. What families offered stays.', yes: 'Start again', danger: true })) await run(() => api.shiftsClear(props.eventId))
+}
 const sign = (x: Shift, memberId: number, on: boolean) => run(() => api.shiftSignup(props.eventId, x.id, memberId, on))
 // A few words with a sign-up ("I can bring two"): written by the family for their own, or by a Scouter.
 const noting = ref<{ shift: number; member: number; text: string } | null>(null)
@@ -80,14 +122,14 @@ const board = computed(() => {
     let lane = ends.findIndex((e) => e <= a)
     if (lane < 0) lane = ends.length
     ends[lane] = b
-    return { x, lane, row: `${a - from + 1} / ${b - from + 1}` }
+    return { x, lane, short: b - a < 4, row: `${a - from + 1} / ${b - from + 1}` }
   })
-  const hours = Array.from({ length: (to - from) / 4 }, (_, i) => ({ row: `${i * 4 + 1} / span 4`, label: new Date(2000, 0, 1, from / 4 + i).toLocaleTimeString(undefined, { hour: 'numeric' }) }))
+  const hours = Array.from({ length: (to - from) / 4 }, (_, i) => ({ row: `${i * 4 + 1} / span 4`, label: new Date(2000, 0, 1, from / 4 + i).toLocaleTimeString('en-CA', { hour: 'numeric' }) }))
   return { blocks, hours, lanes: ends.length, rows: to - from }
 })
 const mineOn = (x: Shift) => own.value.some((p) => isOn(x, p.memberId))
-const tone = (x: Shift) => (full(x) ? 'full' : !x.wanted ? 'any' : x.taken ? 'some' : 'none')
-const room = (x: Shift) => (full(x) ? 'Full' : x.wanted ? `${left(x)} left` : `${x.taken} signed up`)
+const tone = (x: Shift) => (offering.value ? 'any' : full(x) ? 'full' : !x.wanted ? 'any' : x.taken ? 'some' : 'none')
+const room = (x: Shift) => (offering.value ? (x.wanted ? `${x.wanted} needed` : '') : full(x) ? 'Full' : x.wanted ? `${left(x)} left` : `${x.taken} signed up`)
 const onTimeline = computed(() => view.value === 'timeline' && timed.value.length > 0 && !rows.value)
 /** On the timeline, a timed shift's card shows only when its block is tapped; on paper every one is listed. */
 const tucked = (x: Shift) => onTimeline.value && !!x.startsAt && chosen.value !== x.id
@@ -100,18 +142,20 @@ async function choose(x: Shift) {
 }
 
 // Setting the shifts: the whole list is edited, then saved at once.
-interface Row { id?: number; title: string; timed: boolean; startsAt: string; endsAt: string; wanted: number; taken: number; for: ShiftFor }
+interface Row { id?: number; title: string; timed: boolean; startsAt: string; endsAt: string; wanted: number; taken: number; for: ShiftFor; section: number }
 const FOR = [{ value: 'anyone', label: 'Anyone' }, { value: 'adults', label: 'Adults' }, { value: 'youth', label: 'Youth' }]
 const FOR_TAG: Record<ShiftFor, string> = { anyone: '', adults: 'Adults', youth: 'Youth' }
 /** Who may take a place: a youth not one for adults, an adult not one for youth. */
 const fits = (x: Shift, p: { youth: boolean }) => (p.youth ? x.for !== 'adults' : x.for !== 'youth')
 const rows = ref<Row[] | null>(null)
 const counts = ref(true)
+const decides = ref(false)
 const plusHours = (local: string, n: number) => toLocalInput(new Date(new Date(local).getTime() + n * 3600000).toISOString())
 function edit() {
   counts.value = s.value!.hoursCount
+  decides.value = s.value!.decided
   const start = toLocalInput(props.startsAt)
-  rows.value = s.value!.shifts.map((x) => ({ id: x.id, title: x.title, timed: !!x.startsAt, startsAt: x.startsAt ? toLocalInput(x.startsAt) : start, endsAt: x.endsAt ? toLocalInput(x.endsAt) : plusHours(start, 2), wanted: x.wanted, taken: x.taken, for: x.for }))
+  rows.value = s.value!.shifts.map((x) => ({ id: x.id, title: x.title, timed: !!x.startsAt, startsAt: x.startsAt ? toLocalInput(x.startsAt) : start, endsAt: x.endsAt ? toLocalInput(x.endsAt) : plusHours(start, 2), wanted: x.wanted, taken: x.taken, for: x.for, section: x.sectionId ?? 0 }))
   if (!rows.value.length) add()
 }
 /** A new shift starts where the last one ends (the first, when the event starts) and runs as long as the last, or two hours. */
@@ -119,7 +163,7 @@ function add(timed = true) {
   const last = rows.value!.filter((r) => r.timed).at(-1)
   const startsAt = last ? last.endsAt : toLocalInput(props.startsAt)
   const length = last ? (Date.parse(last.endsAt) - Date.parse(last.startsAt)) / 3600000 : 2
-  rows.value!.push({ title: '', timed, startsAt, endsAt: plusHours(startsAt, length > 0 ? length : 2), wanted: timed ? (last?.wanted ?? 0) : 1, taken: 0, for: 'anyone' })
+  rows.value!.push({ title: '', timed, startsAt, endsAt: plusHours(startsAt, length > 0 ? length : 2), wanted: timed ? (last?.wanted ?? 0) : 1, taken: 0, for: 'anyone', section: 0 })
 }
 async function drop(i: number) {
   const r = rows.value![i]!
@@ -127,7 +171,7 @@ async function drop(i: number) {
   rows.value!.splice(i, 1)
 }
 async function save() {
-  const input = { hoursCount: counts.value, shifts: rows.value!.map((r) => ({ ...(r.id ? { id: r.id } : {}), title: r.title, startsAt: r.timed ? new Date(r.startsAt).toISOString() : null, endsAt: r.timed ? new Date(r.endsAt).toISOString() : null, wanted: Number(r.wanted) || 0, for: r.for })) }
+  const input = { hoursCount: counts.value, decided: decides.value, shifts: rows.value!.map((r) => ({ ...(r.id ? { id: r.id } : {}), title: r.title, startsAt: r.timed ? new Date(r.startsAt).toISOString() : null, endsAt: r.timed ? new Date(r.endsAt).toISOString() : null, wanted: Number(r.wanted) || 0, for: r.for, sectionId: r.section || null })) }
   if (await run(() => api.saveShifts(props.eventId, input), 'Sign-up sheet saved.')) rows.value = null
 }
 </script>
@@ -150,10 +194,12 @@ async function save() {
         </template>
         <UiInput v-model.number="r.wanted" :label="r.timed ? 'People needed' : 'How many needed'" type="number" min="0" max="500" class="short" :required="false" />
         <UiSelect v-model="r.for" label="For" :options="FOR" class="short" />
+        <UiSelect v-if="SECTIONS.length > 2" v-model="r.section" label="Youth of" :options="SECTIONS" class="short" />
         <UiButton variant="link" @click="drop(i)">Remove</UiButton>
       </div>
       <p class="quiet small">Leave the number at 0 when any number will do.</p>
       <UiCheck v-model="counts">Hours on a shift count as service hours for the youth who came</UiCheck>
+      <UiCheck v-model="decides">Families say every one they could do, and a Scouter sets the schedule</UiCheck>
       <div class="row">
         <UiButton variant="soft" @click="add(true)">Add a shift</UiButton>
         <UiButton variant="soft" @click="add(false)">Add something to bring or do</UiButton>
@@ -163,6 +209,21 @@ async function save() {
     </form>
 
     <template v-else>
+      <div v-if="setting && s.shifts.length" class="schedule no-print">
+        <p v-if="collecting"><strong>Making the schedule.</strong> Families are offering; nothing is promised until you send it.</p>
+        <p v-else><strong>Schedule sent {{ sentOn }}.</strong> <template v-if="s.toTell">{{ s.toTell === 1 ? 'One person has' : `${s.toTell} people have` }} a change they have not been told of.</template><template v-else>Open places are first come, first served.</template></p>
+        <p class="quiet small">
+          {{ openPlaces ? `${openPlaces} ${openPlaces === 1 ? 'place' : 'places'} still open` : 'Every place is filled' }}<template v-if="unplaced.length"> · No place yet: {{ unplaced.join(', ') }}</template>
+        </p>
+        <div class="row">
+          <UiButton variant="soft" :disabled="busy" @click="run(() => api.shiftsSuggest(eventId), 'Open places filled from the offers.')">Suggest a schedule</UiButton>
+          <UiButton v-if="collecting" :disabled="busy || !anyPlaced" @click="send">Send the schedule</UiButton>
+          <UiButton v-else-if="s.toTell" :disabled="busy" @click="send">Send the changes ({{ s.toTell }})</UiButton>
+          <UiButton v-if="collecting && anyPlaced" variant="link" :disabled="busy" @click="startAgain">Start again</UiButton>
+        </div>
+        <UiNotice v-if="unreached.length" tone="warn">No address to tell: {{ unreached.join(', ') }}.</UiNotice>
+      </div>
+      <UiNotice v-else-if="offering && s.may.signUp" tone="info">Tick every one you could do. A Scouter will set the schedule and tell you which you have.</UiNotice>
       <div v-if="timed.length" class="row no-print"><UiSegmented v-model="view" label="Show as" :options="VIEWS" /></div>
       <div v-if="onTimeline && board" class="timeline no-print">
         <div v-if="days.length > 1" class="days">
@@ -172,20 +233,22 @@ async function save() {
         </div>
         <div class="board" :style="{ gridTemplateRows: `repeat(${board.rows}, 1rem)`, gridTemplateColumns: `3.4rem repeat(${board.lanes}, minmax(0, 1fr))` }">
           <div v-for="h in board.hours" :key="h.row" class="hour" :style="{ gridRow: h.row }"><span>{{ h.label }}</span></div>
-          <button v-for="b in board.blocks" :key="b.x.id" type="button" class="block" :class="[tone(b.x), { mine: mineOn(b.x), on: chosen === b.x.id }]" :style="{ gridRow: b.row, gridColumn: b.lane + 2 }"
-            :aria-pressed="chosen === b.x.id" :aria-label="`${b.x.title}, ${clock(b.x.startsAt!)} to ${clock(b.x.endsAt!)}, ${room(b.x)}${mineOn(b.x) ? ', you are on it' : ''}`" @click="choose(b.x)">
+          <button v-for="b in board.blocks" :key="b.x.id" type="button" class="block" :class="[tone(b.x), { mine: mineOn(b.x), on: chosen === b.x.id, short: b.short }]" :style="{ gridRow: b.row, gridColumn: b.lane + 2 }"
+            :aria-pressed="chosen === b.x.id" :aria-label="`${b.x.title}, ${clock(b.x.startsAt!)} to ${clock(b.x.endsAt!)}, ${room(b.x)}${mineOn(b.x) ? (offering ? ', you offered' : ', you are on it') : ''}`" @click="choose(b.x)">
             <strong>{{ b.x.title }}</strong>
-            <span>{{ clock(b.x.startsAt!) }} – {{ clock(b.x.endsAt!) }}</span>
-            <span class="room">{{ room(b.x) }}<template v-if="mineOn(b.x)"> · you are on it</template></span>
+            <span v-if="!b.short">{{ brief(b.x.startsAt!) }}–{{ brief(b.x.endsAt!) }}</span>
+            <span v-if="mineOn(b.x)" class="room">{{ offering ? '✓ You offered' : '✓ You are on it' }}</span>
+            <span v-else class="room">{{ room(b.x) }}</span>
           </button>
         </div>
-        <p class="legend quiet small"><span class="key none"></span> nobody yet <span class="key some"></span> more needed <span class="key full"></span> full<template v-if="chosen === null"> · Tap a shift to sign up.</template></p>
+        <p v-if="offering" class="legend quiet small">Tap a shift to say you could do it.</p>
+        <p v-else class="legend quiet small"><span class="key none"></span> nobody yet <span class="key some"></span> more needed <span class="key full"></span> full<template v-if="chosen === null"> · Tap a shift to sign up.</template></p>
       </div>
       <template v-for="x in listed" :key="x.id">
       <h3 v-if="onTimeline && x.id === firstLoose" class="no-print">To bring or do</h3>
       <div :id="`shift-${x.id}`" class="shift" :class="{ tucked: tucked(x), picked: onTimeline && chosen === x.id }">
         <div class="top">
-          <div><strong>{{ x.title }}</strong> <UiTag v-if="FOR_TAG[x.for]">{{ FOR_TAG[x.for] }}</UiTag><div v-if="when(x)" class="quiet">{{ when(x) }}</div></div>
+          <div><strong>{{ x.title }}</strong> <UiTag v-if="FOR_TAG[x.for]">{{ FOR_TAG[x.for] }}</UiTag> <UiTag v-if="sectionName(x.sectionId)">{{ sectionName(x.sectionId) }}</UiTag><div v-if="when(x)" class="quiet">{{ when(x) }}</div></div>
           <UiTag :tone="full(x) ? 'ok' : x.wanted ? 'warn' : 'neutral'">{{ places(x) }}{{ full(x) ? ', full' : '' }}</UiTag>
         </div>
         <ul v-if="x.people.length" class="who">
@@ -196,15 +259,27 @@ async function save() {
               <UiButton type="submit" variant="link">Save</UiButton>
             </form>
             <button v-else-if="mayNote(p.memberId) && (s.may.signUp || s.may.manage)" type="button" class="off note-button no-print" :disabled="busy" :aria-label="`${p.note ? 'Change the' : 'Add a'} note for ${p.name} on ${x.title}`" @click="noting = { shift: x.id, member: p.memberId, text: p.note }">{{ p.note ? 'Edit' : 'Add a note' }}</button>
-            <button v-if="s.may.signUp || s.may.manage" type="button" class="off no-print" :disabled="busy" :aria-label="`Take ${p.name} off ${x.title}`" @click="sign(x, p.memberId, false)">×</button>
+            <button v-if="mayTakeOff" type="button" class="off no-print" :disabled="busy" :aria-label="`Take ${p.name} off ${x.title}`" @click="takeOff(x, p.memberId)">×</button>
           </li>
         </ul>
+        <div v-if="x.offers.length" class="offers">
+          <span class="quiet small">{{ setting ? 'Could do it (tap to put on):' : offering ? 'Could do it:' : 'Also offered:' }}</span>
+          <ul class="who">
+            <li v-for="p in x.offers" :key="p.memberId" class="offer">
+              <button v-if="setting" type="button" class="put no-print" :disabled="busy" :aria-label="`Put ${p.name} on ${x.title}`" @click="assign(x, p.memberId, true)">＋ {{ p.name }}<span v-if="p.note" class="quiet">: {{ p.note }}</span></button>
+              <template v-else>
+                <span>{{ p.name }}<span v-if="p.note" class="quiet">: {{ p.note }}</span></span>
+                <button v-if="collecting && s.may.signUp && mayNote(p.memberId)" type="button" class="off no-print" :disabled="busy" :aria-label="`${p.name} cannot do ${x.title} after all`" @click="sign(x, p.memberId, false)">×</button>
+              </template>
+            </li>
+          </ul>
+        </div>
         <div v-if="s.may.signUp" class="row no-print">
           <template v-for="p in own" :key="p.memberId">
-            <UiButton v-if="!isOn(x, p.memberId) && fits(x, p)" :disabled="busy || (full(x) && !s.may.manage)" @click="sign(x, p.memberId, true)">Sign up {{ own.length > 1 ? p.name.split(' ')[0] : '' }}</UiButton>
+            <UiButton v-if="!isOn(x, p.memberId) && fits(x, p)" :variant="collecting ? 'soft' : undefined" :disabled="busy || (!collecting && full(x) && !s.may.manage)" @click="sign(x, p.memberId, true)">{{ collecting ? (own.length > 1 ? `${p.name.split(' ')[0]} can do this` : 'I can do this') : `Sign up ${own.length > 1 ? p.name.split(' ')[0] : ''}` }}</UiButton>
           </template>
-          <select v-if="others(x).length" class="ui-input short" :aria-label="`Add someone to ${x.title}`" :disabled="busy || (full(x) && !s.may.manage)" @change="sign(x, Number(($event.target as HTMLSelectElement).value), true); ($event.target as HTMLSelectElement).value = ''">
-            <option value="">Add someone…</option>
+          <select v-if="others(x).length" class="ui-input short" :aria-label="`Add someone to ${x.title}`" :disabled="busy || (!collecting && full(x) && !s.may.manage)" @change="addOther(x, Number(($event.target as HTMLSelectElement).value)); ($event.target as HTMLSelectElement).value = ''">
+            <option value="">{{ setting ? 'Put someone on…' : 'Add someone…' }}</option>
             <option v-for="p in others(x)" :key="p.memberId" :value="p.memberId">{{ p.name }}</option>
           </select>
         </div>
@@ -227,7 +302,9 @@ async function save() {
 .hour span { display: block; width: 3.4rem; padding: 0 var(--space-1) 0 var(--space-2); font-size: 0.75rem; color: var(--quiet); line-height: 1.4; }
 .block { --tone: var(--quiet); display: flex; flex-direction: column; gap: 0.05rem; min-width: 0; overflow: hidden; margin: 1px 0; padding: 0.2rem 0.45rem; text-align: left; font: inherit; font-size: var(--text-small); line-height: 1.25; color: var(--text); cursor: pointer;
   border: 1px solid var(--tone); border-left-width: 5px; border-radius: 6px; background: color-mix(in srgb, var(--tone) 14%, var(--card)); }
-.block strong, .block span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.block strong { overflow-wrap: anywhere; }
+.block.short { flex-direction: row; flex-wrap: wrap; column-gap: var(--space-2); align-content: start; padding-block: 0; line-height: 1.05; row-gap: 0; }
+.block.short strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .block .room { font-weight: 600; }
 .block.none { --tone: var(--problem); } .block.some { --tone: var(--warn); } .block.full { --tone: var(--ok); }
 .block.mine { border-style: double; border-width: 3px 3px 3px 5px; }
@@ -236,6 +313,12 @@ async function save() {
 .key { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 3px; vertical-align: -1px; margin-left: var(--space-2); background: var(--quiet); }
 .key:first-child { margin-left: 0; }
 .key.none { background: var(--problem); } .key.some { background: var(--warn); } .key.full { background: var(--ok); }
+.schedule { border: 2px solid var(--accent); border-radius: var(--radius); background: var(--card); padding: var(--space-3) var(--space-4); margin: var(--space-2) 0 var(--space-3); }
+.schedule p { margin: 0 0 var(--space-2); }
+.offers { margin-top: var(--space-2); }
+.offers .who { margin-top: var(--space-1); }
+.who li.offer { border-style: dashed; }
+.put { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 0; min-height: 1.75rem; }
 .shift.tucked { display: none; }
 .shift.picked { border-color: var(--accent); }
 @media print { .shift.tucked { display: block; } }

@@ -11,8 +11,8 @@ const KEY = 'demo_made'
 const GROUP = 6
 type Made = { events: number[]; threads: number[]; proposals: number[]; ledger: number[]; equipment: number[]; marks: [number, string][]; stock: string[]; notices?: number[]; payAccount?: boolean; meetingEnds: string; ids: DemoIds }
 /** youth and family: the made-up youth the demo's waiting things are about, and their family's address, to see the pages as. */
-export interface DemoIds { meeting: number | null; camp: number | null; thread: number | null; proposal: number | null; youth: number | null; family: string | null; sheet: number | null; adults: number | null }
-const NONE: DemoIds = { meeting: null, camp: null, thread: null, proposal: null, youth: null, family: null, sheet: null, adults: null }
+export interface DemoIds { meeting: number | null; camp: number | null; thread: number | null; proposal: number | null; youth: number | null; family: string | null; sheet: number | null; adults: number | null; offers: number | null }
+const NONE: DemoIds = { meeting: null, camp: null, thread: null, proposal: null, youth: null, family: null, sheet: null, adults: null, offers: null }
 
 async function read(db: Kysely<Database>): Promise<Made | null> {
   const v = (await db.selectFrom('troop_setting').select('value').where('key', '=', KEY).executeTakeFirst())?.value
@@ -100,12 +100,12 @@ async function remake(db: Kysely<Database>): Promise<DemoIds> {
   ]
   if (signups.length) await db.insertInto('event_shift_signup').values(signups).execute()
   await db.insertInto('camp_block').values([
-    { event_id: camp.id, day: 1, starts: '19:00', ends: '20:00', kind: 'other', title: 'Arrive and set up bunks' },
-    { event_id: camp.id, day: 1, starts: '20:30', ends: '21:30', kind: 'activity', title: 'Campfire', lead: 'Patrol leaders' },
-    { event_id: camp.id, day: 2, starts: '08:00', ends: '09:00', kind: 'meal', title: 'Breakfast', menu: 'Pancakes, fruit, hot chocolate', shopping: 'Pancake mix, syrup, apples, cocoa' },
-    { event_id: camp.id, day: 2, starts: '09:30', ends: '12:00', kind: 'activity', title: 'Fire lighting and shelters' },
-    { event_id: camp.id, day: 2, starts: '19:30', ends: '21:00', kind: 'activity', title: 'Night hike' },
-    { event_id: camp.id, day: 3, starts: '10:00', ends: '11:30', kind: 'other', title: 'Clean the lodge and head home' },
+    { event_id: camp.id, day: 0, starts: '19:00', ends: '20:00', kind: 'other', title: 'Arrive and set up bunks' },
+    { event_id: camp.id, day: 0, starts: '20:30', ends: '21:30', kind: 'activity', title: 'Campfire', lead: 'Patrol leaders' },
+    { event_id: camp.id, day: 1, starts: '08:00', ends: '09:00', kind: 'meal', title: 'Breakfast', menu: 'Pancakes, fruit, hot chocolate', shopping: 'Pancake mix, syrup, apples, cocoa' },
+    { event_id: camp.id, day: 1, starts: '09:30', ends: '12:00', kind: 'activity', title: 'Fire lighting and shelters' },
+    { event_id: camp.id, day: 1, starts: '19:30', ends: '21:00', kind: 'activity', title: 'Night hike' },
+    { event_id: camp.id, day: 2, starts: '10:00', ends: '11:30', kind: 'other', title: 'Clean the lodge and head home' },
   ]).execute()
 
   // 2b. A fundraiser the weekend after, over two days: shifts for youth, for adults and for anyone, and things to bring.
@@ -137,6 +137,26 @@ async function remake(db: Kysely<Database>): Promise<DemoIds> {
   const fill: [number, number[]][] = [[1, [0, 1, 2, 3]], [2, [4]], [3, [5, 6]], [4, [0, 1]], [9, [2]]]
   const places = fill.flatMap(([shift, who]) => who.filter((w) => coming[w]).map((w) => ({ shift_id: tables[shift]!.id, member_id: coming[w]!.id, note: shift === 9 ? 'Two dozen muffins' : '' })))
   if (places.length) await db.insertInto('event_shift_signup').values(places).execute()
+
+  // 2b. A sheet where families say every place they could take and a Scouter sets the schedule: offers are in, nothing is set.
+  const sat3 = new Date(sat2.getTime() + hours(7 * 24))
+  const drive = await db.insertInto('event').values({
+    title: 'Demo: Bottle drive', kind: 'Fundraiser', starts_at: sat3, ends_at: at(sat3, 6), location: 'Sample Depot', sections: [SCOUTS_SECTION], service_hours: 2, shift_hours_count: true, signups_open: true, shifts_decided: true,
+    description: 'Made for the demo. Families say every shift they could do; a Scouter sets the schedule and sends it.',
+  }).returning('id').executeTakeFirstOrThrow()
+  made.events.push(drive.id); made.ids.offers = drive.id
+  const routes = await db.insertInto('event_shift').values([
+    { event_id: drive.id, title: 'Collect, north route', starts_at: at(sat3, 0), ends_at: at(sat3, 2), wanted: 3, audience: 'anyone' },
+    { event_id: drive.id, title: 'Collect, south route', starts_at: at(sat3, 0), ends_at: at(sat3, 2), wanted: 3, audience: 'anyone' },
+    { event_id: drive.id, title: 'Sort at the depot', starts_at: at(sat3, 2), ends_at: at(sat3, 4), wanted: 4, audience: 'anyone' },
+    { event_id: drive.id, title: 'Sort at the depot', starts_at: at(sat3, 4), ends_at: at(sat3, 6), wanted: 3, audience: 'anyone' },
+    { event_id: drive.id, title: 'Drive a load to the depot', starts_at: null, ends_at: null, wanted: 2, audience: 'adults' },
+  ]).returning('id').execute()
+  // Most offer for two or three; the last sort has few takers.
+  const could: [number, number[]][] = [[0, [0, 1, 2, 3, 4, 5]], [1, [0, 2, 6, 7]], [2, [1, 3, 4, 5, 6, 8]], [3, [2, 8]]]
+  const said = could.flatMap(([shift, who]) => who.filter((w) => others[w]).map((w) => ({ shift_id: routes[shift]!.id, member_id: others[w]!.id, note: '', offered: true, assigned: false })))
+  if (others.length) await db.insertInto('event_signup').values(others.slice(0, 9).map((m) => ({ event_id: drive.id, member_id: m.id, answer: 'yes' as const, st_section: null, st_status: null, recorded_by: 'Demo' }))).execute()
+  if (said.length) await db.insertInto('event_shift_signup').values(said).execute()
 
   // 2c. An event for the adults only: parents answer for themselves, with a sheet of their own.
   const sat4 = new Date(sat2.getTime() + hours(14 * 24))
@@ -223,5 +243,5 @@ export async function keepDemo(db: Kysely<Database>) {
 export async function readyDemo(db: Kysely<Database>): Promise<DemoIds> {
   await keepDemo(db)
   const ids = await demoIds(db)
-  return ids.youth && ids.sheet && ids.adults ? ids : resetDemo(db)
+  return ids.youth && ids.sheet && ids.adults && ids.offers ? ids : resetDemo(db)
 }

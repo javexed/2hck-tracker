@@ -1,0 +1,30 @@
+// The public demo on Cloudflare: a Worker in front of up to ten containers, one per visitor.
+// Each container is the image in ./Dockerfile (the tracker and its own Postgres, a made-up group).
+//   cd deploy/demo && npm install && npx wrangler deploy --domain demo.example.org
+// Needs the Workers Paid plan, and Docker running where this is deployed from.
+// Secrets: SEAT_KEY (any long random text; signs the visitor's cookie): openssl rand -hex 32 | npx wrangler secret put SEAT_KEY
+// To have only people take a seat, a Cloudflare Turnstile widget for the address: its secret as the secret
+// TURNSTILE_SECRET, and its site key at deploy: --var TURNSTILE_SITEKEY:<site key>
+{
+  "name": "tracker-demo",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "containers": [
+    {
+      "class_name": "DemoContainer",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile", "build_context": "../.." } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "DEMO", "class_name": "DemoContainer" },
+      { "name": "SEATS", "class_name": "Seats" }
+    ]
+  },
+  "exports": {
+    "DemoContainer": { "type": "durable-object", "storage": "sqlite" },
+    "Seats": { "type": "durable-object", "storage": "sqlite" }
+  },
+  "observability": { "enabled": true }
+}

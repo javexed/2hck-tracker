@@ -92,3 +92,44 @@ describe('the event form', () => {
     expect((await t.as('mum@example.com', 'GET', `/api/events/${hike}`)).json().reminders).toBeNull()
   })
 })
+describe('a reminder that could not be handed over', () => {
+  it('is tried again at the next look, goes once when two look together, and does not hold up another event', async () => {
+    const when = hourOn(new Date(), 12, 10)
+    const lee = (await t.db.selectFrom('member').select('id').where('first_name', '=', 'Lee').executeTakeFirstOrThrow()).id
+    const make = async (title: string) => {
+      const id = (await t.db.insertInto('event').values({ title, location: 'The lake', starts_at: when, signups_open: true, remind_going: true }).returning('id').executeTakeFirstOrThrow()).id
+      await t.db.insertInto('event_signup').values({ event_id: id, member_id: lee, answer: 'yes' }).execute()
+      return id
+    }
+    const canoe = await make('Canoe Day'), swim = await make('Swim Day')
+    const now = new Date(windowFor(when, 1).from.getTime() + hour)
+    const tomorrow = async (title: string) => (await mail()).filter((m) => m.subject === `Tomorrow: ${title}`).length
+    const stamped = async (id: number) => (await t.db.selectFrom('event').select('reminded_at').where('id', '=', id).executeTakeFirstOrThrow()).reminded_at
+    // The canoe day's cannot be handed over; the swim day's still goes.
+    const broken = { send: ((by, b, section) => (b.subject.includes('Canoe') ? Promise.reject(new Error('the database went away')) : post.send(by, b, section))) as typeof post.send }
+    await expect(remindDue(t.db, broken, '', now)).rejects.toThrow('the database went away')
+    expect(await stamped(canoe)).toBeNull()
+    expect(await stamped(swim)).not.toBeNull()
+    expect([await tomorrow('Canoe Day'), await tomorrow('Swim Day')]).toEqual([0, 1])
+    // Next look, and two of them at once.
+    const both = await Promise.all([run(new Date(now.getTime() + 5 * 60000)), run(new Date(now.getTime() + 5 * 60000))])
+    expect(both[0]! + both[1]!).toBe(1)
+    expect(await stamped(canoe)).not.toBeNull()
+    expect([await tomorrow('Canoe Day'), await tomorrow('Swim Day')]).toEqual([1, 1])
+    expect(await run(new Date(now.getTime() + 10 * 60000))).toBe(0)
+  })
+})
+describe('a day in Toronto', () => {
+  it('starts at midnight there, winter and summer', async () => {
+    const { dayAt, endOfDay } = await import('../src/wallclock.js')
+    expect(dayAt('2027-01-15').toISOString()).toBe('2027-01-15T05:00:00.000Z')
+    expect(dayAt('2027-07-15').toISOString()).toBe('2027-07-15T04:00:00.000Z')
+    expect(dayAt('2027-07-15', 12).toISOString()).toBe('2027-07-15T16:00:00.000Z')
+    expect(endOfDay('2027-07-15').toISOString()).toBe('2027-07-16T03:59:59.000Z')
+    // The days the clocks change.
+    expect(dayAt('2027-03-14').toISOString()).toBe('2027-03-14T05:00:00.000Z')
+    expect(endOfDay('2027-03-14').toISOString()).toBe('2027-03-15T03:59:59.000Z')
+    expect(dayAt('2027-11-07').toISOString()).toBe('2027-11-07T04:00:00.000Z')
+    expect(endOfDay('2027-11-07').toISOString()).toBe('2027-11-08T04:59:59.000Z')
+  })
+})

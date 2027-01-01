@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { UiButton, UiField, UiInput, UiNotice, UiPageHeading, UiTag, UiTextarea } from '../ui'
+import { UiButton, UiDialog, UiField, UiInput, UiNotice, UiPageHeading, UiTag, UiTextarea } from '../ui'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { EventDetail } from 'shared'
@@ -52,6 +52,24 @@ onMounted(async () => {
 
 // Fees, for leaders with "money".
 const session = useSession()
+// Telling someone outside the group about the event, by email.
+const sharing = ref(false)
+const shareTo = ref('')
+const shareNote = ref('')
+const shareBusy = ref(false)
+const shareProblem = ref('')
+async function share() {
+  const emails = shareTo.value.split(/[\s,;]+/).filter(Boolean)
+  if (!emails.length) return (shareProblem.value = 'Give at least one email address.')
+  if (emails.length > 10) return (shareProblem.value = 'Ten addresses at most at a time.')
+  shareBusy.value = true; shareProblem.value = ''
+  try {
+    const r = await api.shareEvent(event.value!.id, { emails, note: shareNote.value })
+    if (r.held.length) shareProblem.value = `${r.sent.length ? `Sent to ${r.sent.join(', ')}. ` : ''}Not sent to ${r.held.join(', ')}: email is not yet open to addresses outside the pilot list (IT setup).`
+    else { toast(`Sent to ${r.sent.length === 1 ? r.sent[0] : `${r.sent.length} people`}.`); sharing.value = false; shareTo.value = ''; shareNote.value = '' }
+  } catch (e) { shareProblem.value = problemText(e) }
+  shareBusy.value = false
+}
 const fees = ref<EventFees | null>(null)
 const paying = ref<number | null>(null)
 const pricing = ref<number | null>(null)
@@ -143,7 +161,7 @@ const bulkReqs = ref(new Set<string>())
 const bulkPeople = ref(new Set<number>())
 const bulkNotes = ref('')
 const bulkResult = ref('')
-const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+const clock = (iso: string) => new Date(iso).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' })
 const came = computed(() => (event.value?.people ?? []).filter((p) => p.attended && p.kind === 'youth'))
 const started = computed(() => !!event.value && new Date(event.value.startsAt).getTime() <= Date.now() && event.value.status !== 'cancelled')
 async function openBulk() {
@@ -282,19 +300,32 @@ const badges = computed(() => {
       <a :href="`/api/events/${event.id}/calendar.ics`">Add to my calendar</a>
       <RouterLink v-if="event.people" :to="`/events/${event.id}/sheet`">Print who's going</RouterLink>
       <RouterLink v-if="event.may.edit" :to="`/events/new?from=${event.id}`">Duplicate</RouterLink>
+      <UiButton v-if="session.schedules && !event.leadersOnly" variant="link" @click="sharing = true">Share by email</UiButton>
     </p>
+    <UiDialog v-model:open="sharing" title="Share by email">
+      <p class="quiet">For someone outside the group: they get what it is, when and where, the description and a calendar file. Nothing about who is going, and no way into the tracker.</p>
+      <UiNotice v-if="shareProblem" tone="problem">{{ shareProblem }}</UiNotice>
+      <UiInput v-model="shareTo" label="Email addresses" placeholder="one@example.com, two@example.com" />
+      <UiTextarea v-model="shareNote" :rows="3" maxlength="1000" label="A note from you" :required="false" />
+      <template #actions>
+        <UiButton variant="soft" @click="sharing = false">Cancel</UiButton>
+        <UiButton :busy="shareBusy" @click="share">Send</UiButton>
+      </template>
+    </UiDialog>
     <dl class="facts">
       <dt>When</dt><dd>{{ when(event.startsAt, event.endsAt, event.allDay) }}</dd>
       <template v-if="event.location"><dt>Where</dt><dd>{{ event.location }}</dd></template>
+      <template v-if="event.forSections.length > 1"><dt>Sections</dt><dd>{{ event.forSections.map((x) => x.name).join(' · ') }} <span class="quiet">({{ event.forSections[0]!.name }} runs it)</span></dd></template>
       <template v-if="event.kind"><dt>Kind</dt><dd>{{ event.kind }}</dd></template>
       <template v-if="event.leadersOnly && event.costLeaderCents"><dt>Cost</dt><dd>${{ money(event.costLeaderCents) }}</dd></template>
       <template v-else-if="event.costYouthCents"><dt>Cost</dt><dd>${{ money(event.costYouthCents) }}<template v-if="event.costLeaderCents && event.costLeaderCents !== event.costYouthCents"> (leaders ${{ money(event.costLeaderCents) }})</template></dd></template>
+      <template v-for="c in event.sectionCosts" :key="c.sectionId"><dt>Cost, {{ event.forSections.find((x) => x.id === c.sectionId)?.name }}</dt><dd>{{ (event.leadersOnly || event.adultsOnly ? c.leaderCents : c.youthCents) ? '$' + money(event.leadersOnly || event.adultsOnly ? c.leaderCents : c.youthCents) : 'Nothing' }}<template v-if="!event.leadersOnly && !event.adultsOnly && c.leaderCents && c.leaderCents !== c.youthCents"> (leaders ${{ money(c.leaderCents) }})</template></dd></template>
       <template v-if="areaNames.length"><dt>Program Areas</dt><dd>{{ areaNames.join(' · ') }}</dd></template>
       <template v-if="ledBy"><dt>Planned by</dt><dd>{{ ledBy }}</dd></template>
       <template v-if="event.aims"><dt>Aim</dt><dd>{{ event.aims }}</dd></template>
       <template v-if="adds && !event.leadersOnly && !event.adultsOnly"><dt>Counts as</dt><dd>{{ adds }} <span class="quiet">for each youth who comes</span></dd></template>
       <template v-for="m in event.mine" :key="m.memberId">
-        <dt>{{ m.firstName }}</dt>
+        <dt>{{ session.me?.role === 'youth' ? 'You' : m.firstName }}</dt>
         <dd>
           <AnswerButtons v-if="event.may.answer && !ended" :answer="m.answer" :name="m.firstName" :disabled="busy" @pick="answer(m.memberId, $event)" />
           <label v-if="event.may.answer && !ended && event.guestsAllowed && m.answer === 'yes'" class="guests">Guests
@@ -412,7 +443,7 @@ const badges = computed(() => {
         </ul>
       </template>
     </section>
-    <EventShifts v-if="!event.noAttendance" :event-id="event.id" :starts-at="event.startsAt" :ends-at="event.endsAt" />
+    <EventShifts v-if="!event.noAttendance" :event-id="event.id" :starts-at="event.startsAt" :ends-at="event.endsAt" :sections="event.forSections.length > 1 ? event.forSections : undefined" />
     <div v-if="(event.may.door || event.may.attendance) && !roll" class="row no-print">
       <UiButton v-if="event.may.door" :to="`/events/${event.id}/door`">Sign in and out</UiButton>
       <UiButton v-if="event.may.attendance" variant="soft" @click="takeAttendance">Edit who came</UiButton>
@@ -432,7 +463,7 @@ const badges = computed(() => {
     </section>
     <section v-if="fees && fees.people.length" aria-label="Fees">
       <h2>Fees <span class="count">{{ dollars(fees.people.reduce((n, p) => n + p.paidCents, 0)) }} of {{ dollars(fees.people.reduce((n, p) => n + p.owedCents, 0)) }} paid</span></h2>
-      <table>
+      <table class="fees-table">
         <thead><tr><th></th><th class="num">Cost</th><th class="num">Paid</th><th class="num">Owing</th><th></th></tr></thead>
         <tbody>
           <template v-for="p in fees.people" :key="p.memberId">
@@ -470,7 +501,7 @@ const badges = computed(() => {
     </section>
     <section v-for="g in roll ? [] : groups" :key="g.title" :aria-label="g.title">
       <h2>{{ g.title }} <span class="count">{{ ended ? `${g.people.filter((p) => p.attended).length} came` : `${g.people.filter((p) => p.answer === 'yes').length} going` }}</span></h2>
-      <table>
+      <table class="answers">
         <tbody>
           <tr v-for="p in g.people" :key="p.memberId">
             <td><RouterLink :to="`/members/${p.memberId}`">{{ p.firstName }} {{ p.lastName }}</RouterLink></td>

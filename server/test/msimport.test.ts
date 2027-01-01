@@ -181,7 +181,7 @@ describe('the import from MyScouts', () => {
     await settled()
     await t.as('it@example.com', 'POST', `${url}/load`)
     let s = await settled()
-    expect(s.decisions.map((d) => [d.kind, d.name, d.section])).toEqual([['myscouts_only', 'Cy Dogwood', 'Scouts'], ['not_active', 'Ben Cedar, Jr', 'Scouts'], ['tracker_only', 'Dee Fir', 'Scouts']])
+    expect(s.decisions.map((d) => [d.kind, d.name, d.section])).toEqual([['myscouts_only', 'Cy Dogwood', 'Scouts'], ['not_active', 'Ben Cedar, Jr', 'Scouts'], ['status', 'Ben Cedar, Jr', 'Scouts'], ['tracker_only', 'Dee Fir', 'Scouts']])
     const id = (name: string) => s.decisions.find((d) => d.name === name)!.id
     const decide = (name: string, action: string, who = 'it@example.com') => t.as(who, 'POST', `${url}/decisions/${id(name)}`, { action })
     expect((await decide('Dee Fir', 'inactive', 'admin@example.com')).statusCode).toBe(403)
@@ -192,6 +192,9 @@ describe('the import from MyScouts', () => {
     expect((await decide('Cy Dogwood', 'add')).statusCode).toBe(200)
     const cy = await t.db.selectFrom('member').selectAll().where('first_name', '=', 'Cy').executeTakeFirstOrThrow()
     expect(cy).toMatchObject({ last_name: 'Dogwood', kind: 'youth', membership_number: '100003', section_id: 3, status: 'active', registration_status: 'Active' })
+    // Two questions about Ben: not active in that section here, and a registration MyScouts does not show as active.
+    s = (await decide('Ben Cedar, Jr', 'leave')).json()
+    expect(s.decisions.map((d) => d.kind)).toEqual(['status'])
     s = (await decide('Ben Cedar, Jr', 'leave')).json()
     expect(s.decisions).toEqual([])
     // The next load asks about none of them again: two are no longer differences, one was left on purpose.

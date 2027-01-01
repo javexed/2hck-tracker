@@ -107,7 +107,7 @@ const ANSWER = { yes: 'Going', no: 'Not going', maybe: 'Maybe' } as const
         <div class="quiet">{{ when(e.startsAt, e.endsAt, e.allDay) }}<template v-if="e.location"> · {{ e.location }}</template><template v-if="e.kind"> · {{ e.kind }}</template></div>
         <div v-if="e.counts && (e.counts.yes || e.counts.attended)" class="quiet small">{{ past ? `${e.counts.attended} came` : `${e.counts.yes} going` }}</div>
         <div v-for="m in e.mine" :key="m.memberId" class="small">
-          {{ m.firstName }}: {{ past ? (m.attended ? 'came' : 'did not come') : m.answer ? ANSWER[m.answer] : 'no answer yet' }}
+          {{ session.me?.role === 'youth' ? 'You' : m.firstName }}: {{ past ? (m.attended ? 'came' : 'did not come') : m.answer ? ANSWER[m.answer] : 'no answer yet' }}
         </div>
       </li>
     </ul>

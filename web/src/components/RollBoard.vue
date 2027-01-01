@@ -14,7 +14,7 @@ const find = ref('')
 type Person = RollEvent['groups'][number]['people'][number]
 const everyone = computed(() => props.event.groups.flatMap((g) => g.people))
 const hereCount = computed(() => everyone.value.filter((p) => p.here).length)
-const time = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+const time = (iso: string) => new Date(iso).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' })
 const shown = computed(() => {
   const q = find.value.trim().toLowerCase()
   return props.event.groups.map((g) => ({ ...g, list: g.people.filter((p) => (!leaving.value || p.here) && (!q || p.name.toLowerCase().includes(q))) })).filter((g) => g.list.length)
@@ -55,7 +55,7 @@ function tap(p: Person) {
 .tools { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-3); align-items: center; margin-top: var(--space-2); }
 .find { flex: 1 1 10rem; max-width: 20rem; }
 .group h3 { margin: var(--space-4) 0 var(--space-2); font-size: 1rem; }
-.names { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: var(--space-2); }
+.names { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); gap: var(--space-2); }
 .name { display: flex; align-items: center; gap: var(--space-2); min-height: 3rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius); background: var(--page, transparent); color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .name .mark { flex: none; display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border: 2px solid var(--line); border-radius: 50%; font-weight: 700; }
 .name.here { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); font-weight: 600; }

@@ -6,17 +6,19 @@ import { firstAidersGoing } from './reports.js'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
 import { sql, type Kysely, type Selectable } from 'kysely'
-import { EVENT_KINDS, Birthday, AnswerInput, AttendanceInput, HereInput, RollEvent, RollNow, EventDetail, EventInput, EventSignoffInput, EventSignoffs, EventSummary, Problem, ScoutReviewInput, TroopReviewInput, approves, type Me, EventPlanInput, REPEAT_MAX } from 'shared'
-import { calendarIcs, eventIcs, icsName } from '../ics.js'
+import { EVENT_KINDS, Birthday, AnswerInput, AttendanceInput, HereInput, RollEvent, RollNow, EventDetail, EventInput, EventKindDefault, EventKindDefaultInput, EventShareInput, EventSignoffInput, looksLikeEmail, type SectionCost, EventSignoffs, EventSummary, Problem, ScoutReviewInput, TroopReviewInput, approves, type Me, EventPlanInput, REPEAT_MAX } from 'shared'
+import { calendarIcs, eventIcs, icsName, plain } from '../ics.js'
+import { whenWhere } from '../reminders.js'
 import type { Database, EventTable } from '../db.js'
 import { audit, eventSections, has, inSection, membersWithin, onCalendars, ownMemberIds, schedules, sectionOf, seesLeaderEvents, seesRoster, signsOff, takesRoll } from '../rules.js'
 import { noonOn } from './signoff.js'
 import { syncEventCounts } from '../counters.js'
-import { daysLater, wall } from '../wallclock.js'
+import { daysLater, wall, dayAt } from '../wallclock.js'
+import { emailOut, planOf } from '../sender.js'
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null)
 
-export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPluginAsync {
+export function eventRoutes(db: Kysely<Database>, publicUrl = '', mode: 'off' | 'test' = 'off', kick: () => void = () => {}): FastifyPluginAsync {
   return async (fastify) => {
     const app = fastify.withTypeProvider<TypeBoxTypeProvider>()
 
@@ -69,6 +71,21 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
       return rows.map((r) => ({ memberId: r.id, firstName: r.first_name, rating: r.rating ?? null, wentWell: r.went_well ?? '', change: r.change ?? '' }))
     }
 
+    /** The sections an event is for: the one running it first, then the others asked for that there are. */
+    async function forSections(owner: number, also: number[]) {
+      const known = new Set((await db.selectFrom('section').select('id').execute()).map((s) => s.id))
+      return [owner, ...[...new Set(also)].filter((s) => s !== owner && known.has(s))]
+    }
+    /** What the event costs its other sections, where that differs: only for sections it is for. */
+    async function keepCosts(eventId: number, sections: number[], costs: SectionCost[]) {
+      await db.deleteFrom('event_section_cost').where('event_id', '=', eventId).execute()
+      const rows = costs.filter((c) => sections.slice(1).includes(c.sectionId))
+      if (rows.length) await db.insertInto('event_section_cost').values(rows.map((c) => ({ event_id: eventId, section_id: c.sectionId, youth_cents: c.youthCents, leader_cents: c.leaderCents }))).onConflict((oc) => oc.doNothing()).execute()
+    }
+    /** Whether the event is this person's to change: it is run by one of their sections. Those who see every section may change any. */
+    const runs = (me: Me, e: { section_id: number | null }) => has(me, 'administer') || approves(me.role) || e.section_id === null || !me.sections?.length || me.sections.some((s) => s.id === e.section_id)
+    const notTheirs = { error: 'Another section runs this event. Ask its Scouters to change it.' }
+
     const summary = (e: Selectable<EventTable>) => ({
       id: e.id, title: e.title, kind: e.kind, startsAt: iso(e.starts_at)!, endsAt: iso(e.ends_at), allDay: e.all_day, location: e.location, status: e.status, leadersOnly: e.leaders_only, adultsOnly: e.adults_only,
       sections: e.section_id && e.sections.includes(e.section_id) ? [e.section_id, ...e.sections.filter((x) => x !== e.section_id)] : e.sections,
@@ -84,8 +101,8 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
       let q = db.selectFrom('event').selectAll().where(onCalendars(req.query.all && me.sections?.length ? me.sections.map((x) => x.id) : eventSections(me))).orderBy('starts_at')
       if (!seesLeaderEvents(me)) q = q.where('leaders_only', '=', false)
       if (me.role === 'youth') q = q.where('adults_only', '=', false)
-      if (req.query.from) q = q.where('starts_at', '>=', new Date(`${req.query.from}T00:00:00-05:00`))
-      if (req.query.to) q = q.where('starts_at', '<', new Date(`${req.query.to}T00:00:00-05:00`))
+      if (req.query.from) q = q.where('starts_at', '>=', dayAt(req.query.from))
+      if (req.query.to) q = q.where('starts_at', '<', dayAt(req.query.to))
       const events = await q.execute()
       const ids = events.map((e) => e.id)
       const [c, m] = seesRoster(me) ? [await counts(ids), new Map()] : [new Map(), await mine(me, ids)]
@@ -134,6 +151,11 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
         leaderNotes: leader || has(me, 'administer') ? e.leader_notes : null,
         costYouthCents: e.cost_youth_cents,
         costLeaderCents: e.cost_leader_cents,
+        forSections: await (async () => {
+          const names = new Map((await db.selectFrom('section').select(['id', 'name']).execute()).map((s) => [s.id, s.name]))
+          return summary(e).sections.flatMap((id) => (names.has(id) ? [{ id, name: names.get(id)! }] : []))
+        })(),
+        sectionCosts: (await db.selectFrom('event_section_cost').selectAll().where('event_id', '=', e.id).where('section_id', 'in', e.sections.length ? e.sections : [0]).orderBy('section_id').execute()).map((c) => ({ sectionId: c.section_id, youthCents: c.youth_cents, leaderCents: c.leader_cents })),
         guestsAllowed: e.guests_allowed, costGuestCents: e.cost_guest_cents, noAttendance: e.no_attendance, riskTier: e.risk_tier,
         reminders: schedules(me) || leader ? { askAgainDays: e.ask_again_days, remindGoing: e.remind_going, askedAgainAt: iso(e.asked_again_at), remindedAt: iso(e.reminded_at) } : null,
         firstAiders: e.first_aiders, hospital: e.hospital, meetingPoint: e.meeting_point,
@@ -144,7 +166,7 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
         signupsOpen: e.signups_open,
         campBlocks: camp.filter((c) => c.status === 'agreed').length, campSuggested: camp.filter((c) => c.status === 'suggested').length,
         may: {
-          edit: schedules(me),
+          edit: schedules(me) && runs(me, e),
           attendance: schedules(me) && !e.no_attendance,
           door: takesRoll(me) && !e.no_attendance && e.status !== 'cancelled',
           signOff: signsOff(me) && e.requirement_ids.length > 0,
@@ -169,6 +191,32 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
 
     const Id = Type.Object({ id: Type.Integer({ minimum: 1 }) })
 
+    // The badge work each type of event usually covers, in the section in view. Requirements since removed are left out.
+    async function kindDefaults(section: number) {
+      const rows = await db.selectFrom('event_kind_default').selectAll().where('section_id', '=', section).orderBy('kind').execute()
+      const ids = [...new Set(rows.flatMap((r) => r.requirement_ids))]
+      const known = new Map((ids.length ? await db.selectFrom('requirement').select(['id', 'badge_id']).where('id', 'in', ids).execute() : []).map((r) => [r.id, r.badge_id]))
+      return rows.map((r) => ({ kind: r.kind, requirements: r.requirement_ids.flatMap((id) => (known.has(id) ? [{ id, badgeId: known.get(id)! }] : [])) })).filter((r) => r.requirements.length)
+    }
+    app.get('/api/event-defaults', { schema: { response: { 200: Type.Array(EventKindDefault), 403: Problem } } }, async (req, reply) =>
+      schedules(req.me!) ? kindDefaults(sectionOf(req.me!)) : reply.code(403).send({ error: 'not allowed' }))
+    // Set by a Senior Scouter: what is ticked now becomes what every new event of the type starts with. None ticked clears it.
+    app.put('/api/event-defaults', { schema: { body: EventKindDefaultInput, response: { 200: Type.Array(EventKindDefault), 400: Problem, 403: Problem } } }, async (req, reply) => {
+      const me = req.me!
+      if (!schedules(me) || !(has(me, 'senior') || has(me, 'administer'))) return reply.code(403).send({ error: 'not allowed' })
+      const kind = req.body.kind.trim()
+      if (!(EVENT_KINDS as readonly string[]).includes(kind)) return reply.code(400).send({ error: 'Choose a type from the list.' })
+      const section = sectionOf(me), requirement_ids = req.body.requirementIds
+      if (requirement_ids.length) await db.insertInto('event_kind_default').values({ section_id: section, kind, requirement_ids }).onConflict((oc) => oc.columns(['section_id', 'kind']).doUpdateSet({ requirement_ids })).execute()
+      else await db.deleteFrom('event_kind_default').where('section_id', '=', section).where('kind', '=', kind).execute()
+      await audit(db, me, 'event type defaults changed', { kind, requirements: requirement_ids.length })
+      return kindDefaults(section)
+    })
+
+    // Every section of the group, by name: to choose which ones an event is also for.
+    app.get('/api/sections', { schema: { response: { 200: Type.Array(Type.Object({ id: Type.Integer(), name: Type.String() })), 403: Problem } } }, async (req, reply) =>
+      schedules(req.me!) ? db.selectFrom('section').select(['id', 'name']).orderBy('position').execute() : reply.code(403).send({ error: 'not allowed' }))
+
     // The whole calendar as one file to bring into a phone's or a computer's calendar: what this person sees on the
     // calendar page, from a month ago onwards. It is a copy made now; fetching it again and importing updates it.
     app.get('/api/calendar.ics', { schema: { querystring: Type.Object({ all: Type.Optional(Type.Boolean()) }) } }, async (req, reply) => {
@@ -188,6 +236,29 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
       if (!e) return reply.code(404).send({ error: 'no such event' })
       return reply.header('content-type', 'text/calendar; charset=utf-8').header('content-disposition', `attachment; filename="${icsName(e.title)}"`)
         .send(eventIcs(e, publicUrl.replace(/^https?:\/\//, ''), publicUrl ? `${publicUrl}/events/${e.id}` : ''))
+    })
+    // Telling someone outside the group about an event, by email: what, when and where, with the calendar file.
+    // Nothing about who is going, no Scouter notes, and no link into the tracker (they could not open it).
+    app.post('/api/events/:id/share', { schema: { params: Id, body: EventShareInput, response: { 200: Type.Object({ sent: Type.Array(Type.String()), held: Type.Array(Type.String()) }), 400: Problem, 403: Problem, 404: Problem, 409: Problem } } }, async (req, reply) => {
+      const me = req.me!
+      if (!schedules(me)) return reply.code(403).send({ error: 'not allowed' })
+      const e = await db.selectFrom('event').selectAll().where('id', '=', req.params.id).executeTakeFirst()
+      if (!e) return reply.code(404).send({ error: 'no such event' })
+      const to = [...new Set(req.body.emails.map((x) => x.trim().toLowerCase()))]
+      const bad = to.find((x) => !looksLikeEmail(x))
+      if (bad) return reply.code(400).send({ error: `“${bad}” does not look like an email address.` })
+      // While email goes to the pilot list only, an address that is not on it would be kept back: say so instead.
+      const plan = await planOf(db)
+      const open = (x: string) => mode === 'test' || plan.email === 'everyone' || (plan.email === 'pilot' && plan.emailPilot.includes(x))
+      const sent = to.filter(open), held = to.filter((x) => !open(x))
+      const note = req.body.note.trim(), about = plain(e.description)
+      const body = [`${me.name} is sharing a Scouts event with you.`, ...(note ? [note] : []), `${e.title}${e.status === 'cancelled' ? ' (cancelled)' : e.status === 'tentative' ? ' (not yet confirmed)' : ''}\n${whenWhere(e)}`, ...(about ? [about] : []),
+        ...(e.pin_lat !== null && e.pin_lon !== null ? [`Map: https://www.openstreetmap.org/?mlat=${e.pin_lat}&mlon=${e.pin_lon}#map=15/${e.pin_lat}/${e.pin_lon}`] : []),
+        `The attached file adds it to your calendar. To ask about it, write to ${me.name} at ${me.email}.`].join('\n\n')
+      if (sent.length && !(await emailOut(db, mode, sent, `${e.title}: ${whenWhere(e)}`, body, { name: icsName(e.title), text: eventIcs(e, publicUrl.replace(/^https?:\/\//, ''), '') })))
+        return reply.code(409).send({ error: 'Email is not switched on, so nothing was sent.' })
+      if (sent.length) { kick(); await audit(db, me, 'event shared by email', { event: e.id, people: sent.length }) }
+      return { sent, held }
     })
     const columns = (b: EventInput) => ({
       title: b.title.trim(), kind: b.kind.trim(), starts_at: new Date(b.startsAt), ends_at: b.endsAt ? new Date(b.endsAt) : null,
@@ -223,10 +294,12 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
       if (!schedules(req.me!)) return reply.code(403).send({ error: 'not allowed' })
       if (badTimes(req.body)) return reply.code(400).send({ error: 'it ends before it starts' })
       if (!(EVENT_KINDS as readonly string[]).includes(req.body.kind.trim())) return reply.code(400).send({ error: 'Choose a type from the list.' })
-      const first = { ...columns(req.body), section_id: sectionOf(req.me!), sections: [sectionOf(req.me!)] }
+      const first = { ...columns(req.body), section_id: sectionOf(req.me!), sections: await forSections(sectionOf(req.me!), req.body.alsoSections ?? []) }
+      const costs = req.body.sectionCosts ?? []
       const repeat = req.body.repeat
       if (!repeat) {
         const { id } = await db.insertInto('event').values(first).returning('id').executeTakeFirstOrThrow()
+        await keepCosts(id, first.sections, costs)
         await audit(db, req.me!, 'event added', { event: id, title: req.body.title })
         return reply.code(201).send({ id, made: 1 })
       }
@@ -241,6 +314,7 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
       if (all.length < 2) return reply.code(400).send({ error: 'The last day is before the second one would be. Choose a later last day.' })
       const series_id = randomUUID()
       const made = await db.insertInto('event').values(all.map((e) => ({ ...e, series_id }))).returning('id').execute()
+      for (const m of made) await keepCosts(m.id, first.sections, costs)
       await audit(db, req.me!, 'events added', { event: made[0]!.id, title: req.body.title, repeats: made.length, everyWeeks: repeat.weeks, until: repeat.until })
       return reply.code(201).send({ id: made[0]!.id, made: made.length })
     })
@@ -269,17 +343,23 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
         return reply.code(400).send({ error: 'Choose a type from the list.' })
       // Someone who cannot see the leader notes gets them blank in the form: saving must not wipe them.
       const { leader_notes, ...rest } = columns(req.body)
-      const before = await db.selectFrom('event').select(['id', 'series_id', 'starts_at']).where('id', '=', req.params.id).executeTakeFirst()
+      const before = await db.selectFrom('event').select(['id', 'series_id', 'starts_at', 'section_id', 'sections']).where('id', '=', req.params.id).executeTakeFirst()
       if (!before) return reply.code(404).send({ error: 'no such event' })
+      if (!runs(req.me!, before)) return reply.code(403).send(notTheirs)
+      // Who it is for: the section running it stays, the others are as sent.
+      const sections = req.body.alsoSections ? await forSections(before.section_id ?? before.sections[0] ?? sectionOf(req.me!), req.body.alsoSections) : before.sections
       const later = req.query.scope === 'following' ? await laterInSeries(before) : []
       // An event moved to another time is reminded about again.
       const again = rest.starts_at.getTime() !== before.starts_at.getTime() ? { asked_again_at: null, reminded_at: null } : {}
-      const set = { ...rest, ...again, ...(seesRoster(req.me!) ? { leader_notes } : {}), updated_at: new Date() }
+      const set = { ...rest, ...again, ...(seesRoster(req.me!) ? { leader_notes } : {}), sections, updated_at: new Date() }
       const row = await db.updateTable('event').set(set).where('id', '=', req.params.id).returning('id').executeTakeFirst()
       if (!row) return reply.code(404).send({ error: 'no such event' })
       // Its shifts move with it.
       const shifted = rest.starts_at.getTime() - before.starts_at.getTime()
       if (shifted) await db.updateTable('event_shift').set((eb) => ({ starts_at: sql<Date>`${eb.ref('starts_at')} + ${sql.val(shifted)} * interval '1 millisecond'`, ends_at: sql<Date>`${eb.ref('ends_at')} + ${sql.val(shifted)} * interval '1 millisecond'` })).where('event_id', '=', row.id).execute()
+      if (req.body.sectionCosts) await keepCosts(row.id, sections, req.body.sectionCosts)
+      // A place kept for a section the event is no longer for is open to all again.
+      await db.updateTable('event_shift').set({ section_id: null }).where('event_id', '=', row.id).where('section_id', 'not in', sections.length ? sections : [0]).execute()
       await syncEventCounts(db, row.id)
       // The ones after it take the same change; each keeps its own day, moved by as much as this one was.
       const moved = rest.starts_at.getTime() - before.starts_at.getTime()
@@ -287,6 +367,7 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
       for (const e of later) {
         const starts_at = new Date(e.starts_at.getTime() + moved)
         await db.updateTable('event').set({ ...set, starts_at, ends_at: lasts === null ? null : new Date(starts_at.getTime() + lasts) }).where('id', '=', e.id).execute()
+        if (req.body.sectionCosts) await keepCosts(e.id, sections, req.body.sectionCosts)
         await syncEventCounts(db, e.id)
       }
       await audit(db, req.me!, 'event changed', { event: row.id, ...(later.length ? { andLater: later.length } : {}) })
@@ -303,8 +384,9 @@ export function eventRoutes(db: Kysely<Database>, publicUrl = ''): FastifyPlugin
         return (form && form.status !== 'draft') || (await has('consent_form')) || (await has('payment')) || (await has('event_attendance'))
       }
       if (await kept(id)) return reply.code(409).send({ error: 'This event has attendance, payments or forms on record. Cancel it instead of removing it.' })
-      const before = await db.selectFrom('event').select(['id', 'series_id', 'starts_at']).where('id', '=', id).executeTakeFirst()
+      const before = await db.selectFrom('event').select(['id', 'series_id', 'starts_at', 'section_id']).where('id', '=', id).executeTakeFirst()
       if (!before) return reply.code(404).send({ error: 'no such event' })
+      if (!runs(req.me!, before)) return reply.code(403).send(notTheirs)
       const later = req.query.scope === 'following' ? await laterInSeries(before) : []
       const gone = await db.deleteFrom('event').where('id', '=', req.params.id).returning('title').executeTakeFirst()
       if (!gone) return reply.code(404).send({ error: 'no such event' })

@@ -234,7 +234,7 @@ export interface MemberQualificationTable {
 }
 export interface MyScoutsDecisionTable {
   id: Generated<number>
-  kind: 'tracker_only' | 'myscouts_only' | 'not_active'
+  kind: 'tracker_only' | 'myscouts_only' | 'not_active' | 'status'
   key: string
   member_id: number | null
   section_id: number | null
@@ -243,6 +243,9 @@ export interface MyScoutsDecisionTable {
   decided: 'done' | 'left' | null
   decided_by: Generated<string>
   decided_at: Date | null
+  /** What MyScouts said when this was answered. */
+  answered_as: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>
+  changed: Generated<string>
   seen_at: Generated<Date>
 }
 export interface MemberListTable { id: Generated<number>; section_id: Generated<number>; name: string; created_at: Generated<Date> }
@@ -314,6 +317,8 @@ export interface EventTable {
   risk_tier: Generated<'' | 'green' | 'yellow' | 'red'>
   series_id: string | null
   shift_hours_count: Generated<boolean>
+  shifts_decided: Generated<boolean>
+  shifts_published_at: Date | null
   ask_again_days: ColumnType<number | null, number | null | undefined, number | null>
   remind_going: Generated<boolean>
   asked_again_at: ColumnType<Date | null, Date | null | undefined, Date | null>
@@ -364,12 +369,30 @@ export interface EventShiftTable {
   ends_at: Date | null
   wanted: Generated<number>
   audience: Generated<'anyone' | 'youth' | 'adults'>
+  /** For the youth of one of the event's sections only; null for all of them. */
+  section_id: Generated<number | null>
+}
+/** The badge work a type of event usually covers, a section. */
+export interface EventKindDefaultTable {
+  section_id: number
+  kind: string
+  requirement_ids: Generated<string[]>
+}
+/** What an event costs a section that pays differently from the one running it. */
+export interface EventSectionCostTable {
+  event_id: number
+  section_id: number
+  youth_cents: Generated<number>
+  leader_cents: Generated<number>
 }
 export interface EventShiftSignupTable {
   shift_id: number
   member_id: number
   note: Generated<string>
   created_at: Generated<Date>
+  offered: Generated<boolean>
+  assigned: Generated<boolean>
+  told: Generated<boolean>
 }
 export interface EventAttendanceTable {
   st_section: number | null
@@ -674,6 +697,8 @@ export interface Database {
   consent_form: ConsentFormTable
   activity_form: ActivityFormTable
   event_cost_override: EventCostOverrideTable
+  event_section_cost: EventSectionCostTable
+  event_kind_default: EventKindDefaultTable
   payment: PaymentTable
   event: EventTable
   event_signup: EventSignupTable

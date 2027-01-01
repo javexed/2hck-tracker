@@ -131,16 +131,30 @@ export async function takeText(db: Kysely<Database>, sealer: Sealer, mode: Mode,
   return answered ? `${answered.did} The rest went to the inbox.` : 'to the inbox'
 }
 
+/** A text that cannot be handled is left on the queue this many times, then taken off. */
+const GIVE_UP = 5
+
 /** Take what is waiting at Amazon. -1 when texts do not come in (not set up, or texts are off); otherwise how many were taken. */
 export async function listenOnce(db: Kysely<Database>, sealer: Sealer, mode: Mode, f: Fetch = fetch, waitSeconds = 10): Promise<number> {
   if (mode === 'test') return -1
   const p = await providers(db, sealer)
   if (!p.amazon?.smsIn || p.via.sms !== 'amazon') return -1
   const texts = await textsIn(p.amazon, f, waitSeconds)
+  const failed: unknown[] = []
   for (const t of texts) {
-    if (t.from && t.id) await takeText(db, sealer, mode, t)
+    try {
+      if (t.from && t.id) await takeText(db, sealer, mode, t)
+    } catch (err) {
+      // Forgotten, so that it is read afresh when the queue hands it over again; the texts behind it go on.
+      failed.push(err)
+      await db.deleteFrom('wire').where('direction', '=', 'in').where('provider_id', '=', t.id).execute().catch(() => {})
+      if (t.tries < GIVE_UP) continue
+      // It has failed every time: taken off the queue, and said so where IT people look.
+      await db.insertInto('audit').values({ person_id: null, action: 'text not handled', detail: JSON.stringify({ tries: t.tries, ending: t.from.slice(-4), why: String(err instanceof Error ? err.message : err).slice(0, 200) }) }).execute().catch(() => {})
+    }
     await textDone(p.amazon, t.handle, f)
   }
   if (texts.length) await drain(db, sealer, f)
+  if (failed.length) throw failed.length === 1 ? failed[0] : new AggregateError(failed, 'texts not handled')
   return texts.length
 }

@@ -105,7 +105,7 @@ const linkable = computed(() => members.value.filter((m) => m.status === 'active
 
   <section v-for="g in groups" :key="g.role" :aria-label="ROLE_NAMES[g.role]">
     <h2>{{ ROLE_NAMES[g.role] }}{{ g.role === 'commissioner' || g.role === 'committee' ? '' : 's' }} <span class="count">{{ g.list.length }}</span></h2>
-    <table>
+    <table class="stacked">
       <tbody>
         <tr v-for="p in g.list" :key="p.id" :class="{ inactive: !p.active }">
           <td class="who-cell"><strong>{{ p.name }}</strong><span v-if="p.id === session.me?.id" class="quiet small"> (you)</span><div class="quiet small">{{ p.email }}<template v-for="o in p.otherEmails" :key="o"><br />also {{ o }}</template></div></td>
