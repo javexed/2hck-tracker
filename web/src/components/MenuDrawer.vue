@@ -5,6 +5,8 @@ import { useRoute } from 'vue-router'
 import Icon, { type IconName } from './Icon.vue'
 import { useSession } from '../stores/session'
 import { theme, type Theme } from '../stores/theme'
+import { signOut } from '../lib/install'
+import { canSignOut } from '../lib/version'
 
 const THEMES: [Theme, string][] = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']]
 
@@ -68,6 +70,7 @@ watch(() => route.fullPath, () => { if (!pinned.value) close() })
           </label>
         </div>
         <p>Signed in as <strong>{{ session.me?.email }}</strong></p>
+        <button v-if="canSignOut" type="button" class="ui-button soft sign-out" @click="signOut()">Sign out</button>
       </div>
     </div>
   </dialog>

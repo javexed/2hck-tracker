@@ -1,5 +1,5 @@
 // Calls to the server. Its answers have the shapes in the shared package.
-import type { EtransferWaiting, PayWays, PaymentAccount, PaymentAccountInput, SquareCheck, Demo, TryIt, Seacan, SeacanOutInput, PatrolBoard, ScouterLevel, ReceiptGuess, ReceiptReading, BankImportInput, BankPreview, Books, BudgetInput, LedgerInput, CampfireInput, ChangeLog, IdeaInput, Planning, TaskInput, ImportsSummary, ServicePins, PushState, PushSubscribeInput, UniformSizes, Waitlist, WaitlistInput, WallChart, Shifts, ShiftsInput, RollEvent, RollNow, Readiness, MyScoutsStart, MyScoutsState, ImportRetry, ImportStart, ImportState, Fundraiser, FundraiserInput, MemberRecord, Records, EquipmentInput, Proposal, ProposalDecision, ProposalInput, CampBlockInput, CampListsInput, CampPlan, EventPlanInput, Hospitals, Directions, RiskList, EventRisk, Documents, DocumentsInput, GroupOverview, Incidents, IncidentInput, MemberNote, RollOverInput, MemberList, MemberListInput, MessageTemplate, MessageTemplateInput, AwardReport, MoneyReport, TallyReport, HeldInput, Qualifications, QualificationTypeInput, EventFileInput, EventFiles, FileAudience, HandOutInput, Inventory, StockInput, AttendanceReport, EmergencyList, WireItem, FamilyDetailsInput, PersonInput, PersonRow, Home, ReplyInput, ThreadDetail, ThreadInput, ThreadSummary, TroopDetails, Audience, ContactChoice, ContactChoiceInput, MessageDetail, MessageInput, MessagePreview, MessageSummary, MessagingState, Personas, ConsentInput, ConsentList, ConsentView, ActivityFormInput, ActivityFormView, DecisionInput, FormSummary, AnswerInput, AwardInput, Balance, EventFees, MemberFees, PaymentInput, EventDetail, EventInput, EventSignoffInput, EventSignoffs, EventSummary, BadgeDetail, BadgeSummary, MarkInput, MemberBadge, MemberProgress, TallyInput, Health, Me, MemberDetail, MemberInput, MemberSummary, Patrol, SendingSetup, TwilioInput, SendGridInput, SendingResult, SendingTry, MemberAccess, OwnAccessInput, FamilyAccessInput } from 'shared'
+import type { ShiftsSent, EtransferWaiting, PayWays, PaymentAccount, PaymentAccountInput, SquareCheck, Demo, TryIt, Seacan, SeacanOutInput, PatrolBoard, ScouterLevel, ReceiptGuess, ReceiptReading, BankImportInput, BankPreview, Books, BudgetInput, LedgerInput, CampfireInput, ChangeLog, IdeaInput, Planning, TaskInput, ImportsSummary, ServicePins, PushState, PushSubscribeInput, UniformSizes, Waitlist, WaitlistInput, WallChart, Shifts, ShiftsInput, EventShareInput, EventKindDefault, EventKindDefaultInput, RollEvent, RollNow, Readiness, MyScoutsStart, MyScoutsState, ImportRetry, ImportStart, ImportState, Fundraiser, FundraiserInput, MemberRecord, Records, EquipmentInput, Proposal, ProposalDecision, ProposalInput, CampBlockInput, CampListsInput, CampPlan, EventPlanInput, Hospitals, Directions, RiskList, EventRisk, Documents, DocumentsInput, GroupOverview, Incidents, IncidentInput, MemberNote, RollOverInput, MemberList, MemberListInput, MessageTemplate, MessageTemplateInput, AwardReport, MoneyReport, TallyReport, HeldInput, Qualifications, QualificationTypeInput, EventFileInput, EventFiles, FileAudience, HandOutInput, Inventory, StockInput, AttendanceReport, EmergencyList, WireItem, FamilyDetailsInput, PersonInput, PersonRow, Home, ReplyInput, ThreadDetail, ThreadInput, ThreadSummary, TroopDetails, Audience, ContactChoice, ContactChoiceInput, MessageDetail, MessageInput, MessagePreview, MessageSummary, MessagingState, Personas, ConsentInput, ConsentList, ConsentView, ActivityFormInput, ActivityFormView, DecisionInput, FormSummary, AnswerInput, AwardInput, Balance, EventFees, MemberFees, PaymentInput, EventDetail, EventInput, EventSignoffInput, EventSignoffs, EventSummary, BadgeDetail, BadgeSummary, MarkInput, MemberBadge, MemberProgress, TallyInput, Health, Me, MemberDetail, MemberInput, MemberSummary, Patrol, SendingSetup, TwilioInput, SendGridInput, SendingResult, SendingTry, MemberAccess, OwnAccessInput, FamilyAccessInput } from 'shared'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -121,7 +121,15 @@ export const api = {
   wallChart: () => call<WallChart>('GET', 'reports/wallchart'),
   awardMany: (input: HandOutInput) => call<Inventory>('POST', 'inventory/award', input),
   shifts: (eventId: number) => call<Shifts>('GET', `events/${eventId}/shifts`),
+  eventDefaults: () => call<EventKindDefault[]>('GET', 'event-defaults'),
+  saveEventDefault: (input: EventKindDefaultInput) => call<EventKindDefault[]>('PUT', 'event-defaults', input),
+  allSections: () => call<{ id: number; name: string }[]>('GET', 'sections'),
+  shareEvent: (id: number, input: EventShareInput) => call<{ sent: string[]; held: string[] }>('POST', `events/${id}/share`, input),
   saveShifts: (eventId: number, input: ShiftsInput) => call<Shifts>('PUT', `events/${eventId}/shifts`, input),
+  shiftAssign: (eventId: number, shiftId: number, memberId: number, on: boolean) => call<Shifts>('PUT', `events/${eventId}/shifts/${shiftId}/assign/${memberId}`, { on }),
+  shiftsSuggest: (eventId: number) => call<Shifts>('POST', `events/${eventId}/shifts/suggest`),
+  shiftsClear: (eventId: number) => call<Shifts>('POST', `events/${eventId}/shifts/clear`),
+  shiftsSend: (eventId: number) => call<ShiftsSent>('POST', `events/${eventId}/shifts/publish`),
   /** The signed-in adult's own record: memberId 0 in a list stands for it until it is made. */
   myRecord: async () => {
     // A sign-in that only says whose parent they are is asked for a name first.
@@ -335,4 +343,6 @@ export const api = {
 }
 
 /** A message for the person, whatever went wrong. */
-export const problemText = (e: unknown) => (e instanceof ApiError ? e.message : 'The tracker could not be reached')
+/** What the server says in short, as a person reads it. */
+const PLAIN: Record<string, string> = { 'not allowed': 'This is not open to you. If you think it should be, ask a Scouter.', 'not found': 'This is not here, or it is not for you.', 'no such event': 'This event is not here, or it is not for you.' }
+export const problemText = (e: unknown) => (e instanceof ApiError ? PLAIN[e.message] ?? e.message : 'The tracker could not be reached')

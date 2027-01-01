@@ -1,4 +1,5 @@
 // Lists leaders print or take along: an outing's emergency list, and who came to what.
+import { dayAt, endOfDay } from '../wallclock.js'
 import type { FastifyPluginAsync } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
@@ -152,7 +153,7 @@ export function reportRoutes(db: Kysely<Database>, sealer: Sealer, webDir?: stri
     }, async (req, reply) => {
       const me = req.me!
       if (!seesRoster(me) && !approves(me.role)) return reply.code(403).send(no)
-      const from = new Date(`${req.query.from}T00:00:00-05:00`), to = new Date(`${req.query.to}T23:59:59-05:00`)
+      const from = dayAt(req.query.from), to = endOfDay(req.query.to)
       const events = await db.selectFrom('event').selectAll().where('starts_at', '>=', from).where('starts_at', '<=', to).where(onCalendars([sectionOf(me)]))
         .where('status', '<>', 'cancelled').where('no_attendance', '=', false).orderBy('starts_at').execute()
       const ids = events.map((e) => e.id)
@@ -203,7 +204,7 @@ export function reportRoutes(db: Kysely<Database>, sealer: Sealer, webDir?: stri
       schema: { querystring: Type.Object({ from: Type.String({ format: 'date' }), to: Type.String({ format: 'date' }) }), response: { 200: AttendanceReport, 403: Problem } },
     }, async (req, reply) => {
       if (!seesRoster(req.me!)) return reply.code(403).send(no)
-      const from = new Date(`${req.query.from}T00:00:00-05:00`), to = new Date(`${req.query.to}T23:59:59-05:00`)
+      const from = dayAt(req.query.from), to = endOfDay(req.query.to)
       const events = await db.selectFrom('event').select(['id', 'title', 'kind', 'starts_at'])
         .where('starts_at', '>=', from).where('starts_at', '<=', to).where('status', '<>', 'cancelled').where(onCalendars([sectionOf(req.me!)]))
         .where('id', 'in', db.selectFrom('event_attendance').select('event_id')).orderBy('starts_at').execute()
@@ -251,11 +252,11 @@ export function reportRoutes(db: Kysely<Database>, sealer: Sealer, webDir?: stri
       const came = await db.selectFrom('event_attendance').innerJoin('member', 'member.id', 'event_attendance.member_id').innerJoin('event', 'event.id', 'event_attendance.event_id')
         .select(['member.id', 'member.first_name', 'member.last_name', 'event.id as event_id', 'event.service_hours'])
         .where('member.kind', '<>', 'youth').where('event.status', '<>', 'cancelled').where(onCalendars([sectionOf(req.me!)]))
-        .where('event.starts_at', '>=', new Date(`${req.query.from}T00:00:00-05:00`)).where('event.starts_at', '<', new Date(new Date(`${req.query.to}T00:00:00-05:00`).getTime() + 86400000))
+        .where('event.starts_at', '>=', dayAt(req.query.from)).where('event.starts_at', '<=', endOfDay(req.query.to))
         .orderBy('member.last_name').orderBy('member.first_name').execute()
       const eventIds = [...new Set(came.map((c) => c.event_id))]
       const shifts = eventIds.length
-        ? await db.selectFrom('event_shift_signup').innerJoin('event_shift', 'event_shift.id', 'event_shift_signup.shift_id').select(['event_shift.event_id', 'event_shift_signup.member_id', 'event_shift.starts_at', 'event_shift.ends_at']).where('event_shift.event_id', 'in', eventIds).execute()
+        ? await db.selectFrom('event_shift_signup').innerJoin('event_shift', 'event_shift.id', 'event_shift_signup.shift_id').select(['event_shift.event_id', 'event_shift_signup.member_id', 'event_shift.starts_at', 'event_shift.ends_at']).where('event_shift.event_id', 'in', eventIds).where('event_shift_signup.assigned', '=', true).execute()
         : []
       const adults = new Map<number, { memberId: number; name: string; events: number; hours: number }>()
       for (const c of came) {
@@ -273,7 +274,7 @@ export function reportRoutes(db: Kysely<Database>, sealer: Sealer, webDir?: stri
       if (!leader(req.me!)) return reply.code(403).send(no)
       const rows = await db.selectFrom('badge_award').innerJoin('badge', 'badge.id', 'badge_award.badge_id').innerJoin('member', 'member.id', 'badge_award.member_id')
         .select(['badge_award.badge_id', 'badge.name', 'badge_award.member_id', 'member.first_name', 'member.last_name', 'badge_award.at', 'badge_award.presented_on'])
-        .where('badge_award.at', '>=', new Date(`${req.query.from}T00:00:00-05:00`)).where('badge_award.at', '<=', new Date(`${req.query.to}T23:59:59-04:00`))
+        .where('badge_award.at', '>=', dayAt(req.query.from)).where('badge_award.at', '<=', endOfDay(req.query.to))
         .orderBy('badge.name').orderBy('badge_award.at').execute()
       const out: AwardReport = []
       for (const r of rows) {
@@ -351,7 +352,7 @@ export function reportRoutes(db: Kysely<Database>, sealer: Sealer, webDir?: stri
     // Money over a stretch of dates, member by member. For leaders who handle money.
     app.get('/api/reports/money', { schema: { querystring: Range, response: { 200: MoneyReport, 403: Problem } } }, async (req, reply) => {
       if (!handlesMoney(req.me!)) return reply.code(403).send(no)
-      const events = await db.selectFrom('event').select('id').where(onCalendars([sectionOf(req.me!)])).where('starts_at', '>=', new Date(`${req.query.from}T00:00:00-05:00`)).where('starts_at', '<=', new Date(`${req.query.to}T23:59:59-04:00`)).execute()
+      const events = await db.selectFrom('event').select('id').where(onCalendars([sectionOf(req.me!)])).where('starts_at', '>=', dayAt(req.query.from)).where('starts_at', '<=', endOfDay(req.query.to)).execute()
       const owed = await charges(db, { eventIds: events.map((e) => e.id) })
       // Payments for this section's events, and those for no event from its members.
       const section = sectionOf(req.me!)

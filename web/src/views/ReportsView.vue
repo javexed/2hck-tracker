@@ -3,18 +3,24 @@
 // the committee; attendance, hours and badges awarded for those who see the roster; money for those who handle it.
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { AttendanceReport, AwardReport, MoneyReport, ServicePins, TallyReport, UniformSizes, WallChart } from 'shared'
+import { EQUIPMENT_CONDITIONS } from 'shared'
+import type { AttendanceReport, AwardReport, Inventory, MoneyReport, Records, Seacan, ServicePins, TallyReport, UniformSizes, WallChart } from 'shared'
 import { api, problemText } from '../api'
 import { day, dollars, today } from '../lib/dates'
 import { useSession } from '../stores/session'
 import SeasonView from './SeasonView.vue'
+import ReadinessView from './ReadinessView.vue'
 import { UiButton, UiCheck, UiField, UiInput, UiNotice, UiPageHeading, UiTag } from '../ui'
 
 const session = useSession()
-type Kind = 'season' | 'attendance' | 'hours' | 'awards' | 'chart' | 'uniforms' | 'pins' | 'money'
+type Kind = 'season' | 'attendance' | 'hours' | 'awards' | 'chart' | 'uniforms' | 'pins' | 'inventory' | 'readiness' | 'money'
+// Inventory as one list to print: the badge box, the section's gear and the seacan. A part this person may not see is left out.
+const stock = ref<{ badges: Inventory['badges'] | null; gear: Records['equipment'] | null; seacan: Seacan['items'] | null } | null>(null)
+const CONDITION: Record<string, string> = EQUIPMENT_CONDITIONS
 const KINDS = computed<[Kind, string][]>(() => [
   ...(session.seesRoster || session.decidesForms ? [['season', 'Season'] as [Kind, string]] : []),
-  ...(session.seesRoster ? [['attendance', 'Attendance'], ['hours', 'Hours and nights'], ['awards', 'Badges awarded'], ['chart', 'Wall chart'], ['uniforms', 'Uniform sizes'], ['pins', 'Service pins']] as [Kind, string][] : []),
+  ...(session.seesRoster ? [['attendance', 'Attendance'], ['hours', 'Hours and nights'], ['awards', 'Badges awarded'], ['chart', 'Wall chart'], ['uniforms', 'Uniform sizes'], ['pins', 'Service pins'], ['inventory', 'Inventory']] as [Kind, string][] : []),
+  ...(session.seesRoster || session.decidesForms ? [['readiness', 'Scouter readiness'] as [Kind, string]] : []),
   ...(session.seesRoster && session.handlesMoney ? [['money', 'Money'] as [Kind, string]] : []),
 ])
 // The report in view is kept in the address, so a link or the back button returns to it.
@@ -51,7 +57,12 @@ const detail = ref(false)
 async function load() {
   problem.value = ''
   try {
-    if (kind.value === 'season') return
+    if (kind.value === 'season' || kind.value === 'readiness') return
+    if (kind.value === 'inventory') {
+      const [b, g, s] = await Promise.allSettled([api.inventory(), api.records(), api.seacan()])
+      stock.value = { badges: b.status === 'fulfilled' ? b.value.badges.filter((x) => x.onHand || x.owed || x.minimum) : null, gear: g.status === 'fulfilled' ? g.value.equipment : null, seacan: s.status === 'fulfilled' ? s.value.items : null }
+      return
+    }
     if (kind.value === 'attendance') attendance.value = await api.attendanceReport(from.value, to.value)
     else if (kind.value === 'hours') {
       tally.value = await api.tallyReport(from.value, to.value, requirement.value || undefined)
@@ -84,6 +95,38 @@ const print = () => window.print()
     <label v-for="[k, label] in KINDS" :key="k" :class="{ on: kind === k }"><input v-model="kind" type="radio" :value="k" />{{ label }}</label>
   </div>
   <SeasonView v-if="kind === 'season'" embedded />
+  <template v-else-if="kind === 'readiness'">
+    <p class="quiet">Which Scouters are ready to work with youth, as of today. Dates are recorded on <RouterLink to="/qualifications">Scouter readiness</RouterLink>.</p>
+    <ReadinessView embedded />
+  </template>
+  <template v-else-if="kind === 'inventory'">
+    <p class="quiet">What the section has, as of today. Counts are changed on <RouterLink to="/inventory">Inventory</RouterLink>.</p>
+    <template v-if="stock?.badges">
+      <h2>Badge box <span class="count">{{ stock.badges.length }}</span></h2>
+      <p v-if="!stock.badges.length" class="quiet">Nothing counted yet.</p>
+      <table v-else class="attendance">
+        <thead><tr><th>Badge</th><th class="num">In the box</th><th class="num">Awarded, not handed out</th><th class="num">Keep at least</th><th class="num">To order</th></tr></thead>
+        <tbody><tr v-for="b in stock.badges" :key="b.badgeId"><td>{{ b.name }}</td><td class="num">{{ b.onHand }}</td><td class="num">{{ b.owed || '' }}</td><td class="num">{{ b.minimum || '' }}</td><td class="num"><strong v-if="b.toOrder">{{ b.toOrder }}</strong></td></tr></tbody>
+      </table>
+    </template>
+    <template v-if="stock?.gear">
+      <h2>Gear <span class="count">{{ stock.gear.length }}</span></h2>
+      <p v-if="!stock.gear.length" class="quiet">No gear listed yet.</p>
+      <table v-else class="attendance">
+        <thead><tr><th>Item</th><th class="num">How many</th><th>Condition</th><th>Kept</th><th>Notes</th></tr></thead>
+        <tbody><tr v-for="g in stock.gear" :key="g.id"><td>{{ g.name }}</td><td class="num">{{ g.quantity }}</td><td>{{ CONDITION[g.condition] ?? g.condition }}</td><td>{{ g.inSeacan ? 'In the seacan' : g.location }}</td><td>{{ g.notes }}</td></tr></tbody>
+      </table>
+    </template>
+    <template v-if="stock?.seacan">
+      <h2>Seacan <span class="count">{{ stock.seacan.length }}</span></h2>
+      <p v-if="!stock.seacan.length" class="quiet">Nothing in the seacan yet.</p>
+      <table v-else class="attendance">
+        <thead><tr><th>Item</th><th class="num">How many</th><th class="num">Out now</th><th>Condition</th><th>Belongs to</th><th>Kept</th></tr></thead>
+        <tbody><tr v-for="x in stock.seacan" :key="x.id"><td>{{ x.name }}</td><td class="num">{{ x.quantity }}</td><td class="num">{{ x.out || '' }}</td><td>{{ CONDITION[x.condition] ?? x.condition }}</td><td>{{ x.owner }}</td><td>{{ x.location }}</td></tr></tbody>
+      </table>
+    </template>
+    <p v-if="stock && !stock.badges && !stock.gear && !stock.seacan" class="quiet">There is no inventory you can see.</p>
+  </template>
   <form v-else-if="kind !== 'chart' && kind !== 'uniforms' && kind !== 'pins'" class="form row no-print" @submit.prevent="load">
     <UiInput v-model="from" type="date" required label="From" />
     <UiInput v-model="to" type="date" required label="To" />

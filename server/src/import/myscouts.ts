@@ -52,12 +52,21 @@ function day(text: string): string | null {
   return `${y}-${mo!.padStart(2, '0')}-${d!.padStart(2, '0')}`
 }
 
+/** What MyScouts says that an answer was given to: when this is different the next time, the question is asked again. */
+const SAID = [['status', 'registration'], ['role', 'role']] as const
+export function whatChanged(then: Record<string, unknown> | null, now: Record<string, unknown>): string {
+  if (!then) return ''
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+  return SAID.filter(([k]) => text(then[k]).toLowerCase() !== text(now[k]).toLowerCase())
+    .map(([k, word]) => `${word} was ${text(then[k]) ? `"${text(then[k])}"` : 'not given'}, now ${text(now[k]) ? `"${text(now[k])}"` : 'not given'}`).join('; ')
+}
+
 export async function importMyScouts(db: Kysely<Database>, folder: string, today = new Date().toISOString().slice(0, 10)): Promise<MyScoutsReport> {
   const counts: Record<string, number> = {}
   const add = (k: string) => (counts[k] = (counts[k] ?? 0) + 1)
   const lists = new Map<string, Set<string>>()
   // Differences a person has to settle: kept for the IT page, where each gets an answer.
-  const decide: { kind: 'tracker_only' | 'myscouts_only' | 'not_active'; key: string; member_id: number | null; section_id: number | null; name: string; detail: Record<string, unknown> }[] = []
+  const decide: { kind: 'tracker_only' | 'myscouts_only' | 'not_active' | 'status'; key: string; member_id: number | null; section_id: number | null; name: string; detail: Record<string, unknown> }[] = []
   const note = (what: string, name: string) => { if (!lists.has(what)) lists.set(what, new Set()); lists.get(what)!.add(name) }
   const read = async (name: string) => (existsSync(`${folder}/${name}.csv`) ? parseCsv(await readFile(`${folder}/${name}.csv`, 'utf8')).rows : null)
 
@@ -75,6 +84,7 @@ export async function importMyScouts(db: Kysely<Database>, folder: string, today
   }
 
   const listing = await read('MembershipListing')
+  const covered = new Set<number>()
   if (listing) {
     // Someone registered in two places appears twice: the row for their main one is the one to go by.
     const rows = new Map<string, Record<string, string>>()
@@ -82,7 +92,6 @@ export async function importMyScouts(db: Kysely<Database>, folder: string, today
       const key = r.Member_Number || `${r.First_Name} ${r.Last_name}`
       if (!rows.has(key) || /^y/i.test(r.Primary_Org_Flag ?? '')) rows.set(key, r)
     }
-    const covered = new Set<number>()
     for (const r of listing) for (const [re, id] of UNIT) if (re.test(r.Organization ?? '')) covered.add(id)
     for (const r of rows.values()) {
       const name = `${r.First_Name ?? ''} ${r.Last_name ?? ''}`.trim()
@@ -109,9 +118,13 @@ export async function importMyScouts(db: Kysely<Database>, folder: string, today
       const unit = UNIT.find(([re]) => re.test(r.Organization ?? ''))?.[1]
       if (unit && !(await db.selectFrom('member_section').select('id').where('member_id', '=', m.id).where('section_id', '=', unit).where('status', '=', 'active').executeTakeFirst())) {
         note('On the MyScouts list, not active in that section in the tracker', name); add('on the MyScouts list, not active in that section in the tracker')
-        decide.push({ kind: 'not_active', key: `not_active:${m.id}:${unit}`, member_id: m.id, section_id: unit, name, detail: { role: r.Scouting_Role ?? '' } })
+        decide.push({ kind: 'not_active', key: `not_active:${m.id}:${unit}`, member_id: m.id, section_id: unit, name, detail: { role: r.Scouting_Role ?? '', status: r.Member_Status ?? '' } })
       }
-      if (set.registration_status && !/^active$/i.test(set.registration_status)) note(`Registration is "${set.registration_status}" in MyScouts`, name)
+      if (set.registration_status && !/^active$/i.test(set.registration_status)) {
+        note(`Registration is "${set.registration_status}" in MyScouts`, name)
+        // Active here all the same: MyScouts may be behind, or wrong. Asked once, and again only when it says something else.
+        if (m.status === 'active') decide.push({ kind: 'status', key: `status:${m.id}`, member_id: m.id, section_id: unit ?? null, name, detail: { status: set.registration_status, role: r.Scouting_Role ?? '' } })
+      }
       if (r.Email_Address) {
         // Only where the tracker has an address to differ from: many members have none recorded here.
         const has = (await db.selectFrom('member_email').select('email').where('member_id', '=', m.id).execute()).map((e) => e.email)
@@ -183,13 +196,22 @@ export async function importMyScouts(db: Kysely<Database>, folder: string, today
     }
   }
   if (listing) {
-    // What is no longer a difference goes; what was answered "leave as it is" stays answered.
-    let gone = db.deleteFrom('myscouts_decision').where('decided', 'is', null)
-    if (decide.length) gone = gone.where('key', 'not in', decide.map((d) => d.key))
+    // What is no longer a difference goes, answered or not: should it come back one day, it is asked afresh.
+    // (An answered one is only let go where this copy covers its section: a copy of one section says nothing of the others.)
+    const keys = decide.map((d) => d.key)
+    let gone = db.deleteFrom('myscouts_decision').where((eb) => eb.or([eb('decided', 'is', null), eb('section_id', 'is', null), ...(covered.size ? [eb('section_id', 'in', [...covered])] : [])]))
+    if (keys.length) gone = gone.where('key', 'not in', keys)
     await gone.execute()
+    const answered = new Map((keys.length ? await db.selectFrom('myscouts_decision').select(['key', 'decided', 'decided_by', 'answered_as']).where('key', 'in', keys).where('decided', 'is not', null).execute() : []).map((r) => [r.key, r]))
     for (const d of decide) {
+      // Still the same difference, and MyScouts says what it said when this was answered: nothing to ask.
+      // MyScouts says something else now: the answer was to something that is no longer so, and it is asked again.
+      const was = answered.get(d.key)
+      const changed = was ? whatChanged(was.answered_as, d.detail) : ''
+      const again = changed ? { decided: null, decided_at: null, answered_as: null, changed: `Asked again: ${changed}${was?.decided_by ? ` (last answered by ${was.decided_by})` : ''}` } : {}
+      if (changed) add('asked again: MyScouts says something else now')
       await db.insertInto('myscouts_decision').values({ ...d, detail: JSON.stringify(d.detail) })
-        .onConflict((oc) => oc.column('key').doUpdateSet({ name: d.name, detail: JSON.stringify(d.detail), seen_at: new Date() })).execute()
+        .onConflict((oc) => oc.column('key').doUpdateSet({ name: d.name, detail: JSON.stringify(d.detail), seen_at: new Date(), ...again })).execute()
     }
     const open = await db.selectFrom('myscouts_decision').select((eb) => eb.fn.countAll<string>().as('n')).where('decided', 'is', null).executeTakeFirstOrThrow()
     if (Number(open.n)) counts['to decide after loading'] = Number(open.n)

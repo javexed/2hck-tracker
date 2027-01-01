@@ -131,7 +131,7 @@ function needLine(e: { youth: { firstName: string; need: number }[] }) {
         <h2>{{ g.title }} <span v-if="i === 0 && waiting" class="count">{{ waiting }}</span></h2>
         <article v-for="e in g.events" :key="e.eventId" class="task-card" :class="{ settled: answered(e) }">
           <RouterLink :to="`/events/${e.eventId}`" class="event-title">{{ e.title }}</RouterLink>
-          <div class="quiet">{{ when(e.startsAt, e.endsAt, e.allDay) }}<template v-if="e.location"> · {{ e.location }}</template><template v-if="e.costCents"> · {{ dollars(e.costCents) }}</template></div>
+          <div class="quiet">{{ when(e.startsAt, e.endsAt, e.allDay) }}<template v-if="e.location"> · {{ e.location }}</template><template v-if="e.youth.some((y) => y.costCents !== e.youth[0]!.costCents)"> · {{ e.youth.map((y) => `${y.firstName} ${y.costCents ? dollars(y.costCents) : 'free'}`).join(', ') }}</template><template v-else-if="e.youth[0]?.costCents"> · {{ dollars(e.youth[0].costCents) }}</template></div>
           <div v-if="e.badges.length" class="counts-toward">Counts toward {{ e.badges.join(', ') }}<template v-if="needLine(e)"> · {{ needLine(e) }}</template></div>
           <div v-for="y in e.youth" :key="y.memberId" class="answer-row">
             <span v-if="asked.some((x) => x.youth.length > 1) || session.me?.role !== 'youth'">{{ y.firstName }}</span>
@@ -269,7 +269,7 @@ function needLine(e: { youth: { firstName: string; need: number }[] }) {
     </section>
 
     <p class="next-up">
-      <template v-if="next">Next on the calendar: <RouterLink :to="`/events/${next.eventId}`">{{ next.title }}</RouterLink>, {{ when(next.startsAt, next.endsAt, next.allDay) }}. </template>
+      <template v-if="next">Next on the calendar: <RouterLink :to="`/events/${next.eventId}`">{{ next.title }}</RouterLink>, {{ when(next.startsAt, next.endsAt, next.allDay).replace(/\.$/, '') }}. </template>
       <RouterLink to="/calendar">Calendar</RouterLink>
     </p>
 

@@ -23,14 +23,16 @@ export async function charges(db: Kysely<Database>, filter: { memberIds?: number
     .leftJoin('event_signup', (j) => j.onRef('event_signup.event_id', '=', 'event.id').onRef('event_signup.member_id', '=', 'member.id'))
     .leftJoin('event_attendance', (j) => j.onRef('event_attendance.event_id', '=', 'event.id').onRef('event_attendance.member_id', '=', 'member.id'))
     .leftJoin('event_cost_override', (j) => j.onRef('event_cost_override.event_id', '=', 'event.id').onRef('event_cost_override.member_id', '=', 'member.id'))
-    .select(['event.id as eventId', 'member.id as memberId', 'member.kind', 'event.cost_youth_cents', 'event.cost_leader_cents', 'event.cost_guest_cents', 'event_signup.guests', 'event_cost_override.cents as price'])
+    // A section that pays differently for an event it shares.
+    .leftJoin('event_section_cost', (j) => j.onRef('event_section_cost.event_id', '=', 'event.id').onRef('event_section_cost.section_id', '=', 'member.section_id'))
+    .select(['event_section_cost.youth_cents as sectionYouth', 'event_section_cost.leader_cents as sectionLeader', 'event.id as eventId', 'member.id as memberId', 'member.kind', 'event.cost_youth_cents', 'event.cost_leader_cents', 'event.cost_guest_cents', 'event_signup.guests', 'event_cost_override.cents as price'])
     .where('event.status', '<>', 'cancelled')
     .where((eb) => eb.or([eb('event_signup.answer', '=', 'yes'), eb('event_attendance.member_id', 'is not', null)]))
-    .where((eb) => eb.or([eb('event.cost_youth_cents', '>', 0), eb('event.cost_leader_cents', '>', 0), eb('event_cost_override.cents', 'is not', null)]))
+    .where((eb) => eb.or([eb('event.cost_youth_cents', '>', 0), eb('event.cost_leader_cents', '>', 0), eb('event_cost_override.cents', 'is not', null), eb('event_section_cost.event_id', 'is not', null)]))
   if (filter.memberIds) q = q.where('member.id', 'in', filter.memberIds)
   if (filter.eventIds) q = q.where('event.id', 'in', filter.eventIds)
   return (await q.execute())
-    .map((r) => ({ eventId: r.eventId, memberId: r.memberId, owed: (r.price ?? (r.kind === 'youth' ? r.cost_youth_cents : r.cost_leader_cents)) + (r.guests ?? 0) * r.cost_guest_cents }))
+    .map((r) => ({ eventId: r.eventId, memberId: r.memberId, owed: (r.price ?? (r.kind === 'youth' ? (r.sectionYouth ?? r.cost_youth_cents) : (r.sectionLeader ?? r.cost_leader_cents))) + (r.guests ?? 0) * r.cost_guest_cents }))
     .filter((c) => c.owed > 0)
 }
 

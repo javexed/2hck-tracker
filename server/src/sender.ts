@@ -194,10 +194,10 @@ export async function drain(db: Kysely<Database>, sealer: Sealer, f: Fetch = fet
 }
 
 /** An email from the tracker itself: read in the test centre in test mode, sent when email is switched on, otherwise dropped. */
-export async function emailOut(db: Kysely<Database>, mode: 'off' | 'test', to: string[], subject: string, body: string): Promise<boolean> {
+export async function emailOut(db: Kysely<Database>, mode: 'off' | 'test', to: string[], subject: string, body: string, file?: { name: string; text: string }): Promise<boolean> {
   const list = [...new Set(to)].filter((e) => e && !e.endsWith('@test.invalid'))
   const status = mode === 'test' ? ('test' as const) : (await switchedOn(db, mode)).email ? ('queued' as const) : null
   if (!status || !list.length) return false
-  await db.insertInto('wire').values(list.map((email) => ({ status, direction: 'out' as const, channel: 'email' as const, email, subject, body }))).execute()
+  await db.insertInto('wire').values(list.map((email) => ({ status, direction: 'out' as const, channel: 'email' as const, email, subject, body, ...(file ? { attachment_name: file.name, attachment: file.text } : {}) }))).execute()
   return true
 }

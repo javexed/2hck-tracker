@@ -1,4 +1,5 @@
 import { keepDemo } from './demo.js'
+import { makeDemoTroop } from './demotroop.js'
 import { settleLinks } from './pay.js'
 import { PERMISSIONS } from 'shared'
 import { loadConfig } from './config.js'
@@ -27,8 +28,10 @@ async function firstLeader(db: Kysely<Database>, email: string | undefined, name
 const config = loadConfig()
 const db = connect(config.databaseUrl)
 const ran = await migrate(db)
-await firstLeader(db, process.env.FIRST_LEADER_EMAIL, process.env.FIRST_LEADER_NAME)
 const seal = sealer(config.dataKey)
+// A public demo starts with its made-up group; anything else with its first leader.
+if (config.publicDemo) await makeDemoTroop(db, seal)
+else await firstLeader(db, process.env.FIRST_LEADER_EMAIL, process.env.FIRST_LEADER_NAME)
 const app = await buildApp({ config, db, verify: accessVerifier(config.accessTeamDomain, config.accessAudience), sealer: seal })
 if (ran.length) app.log.info({ ran }, 'migrations run')
 if (config.devEmail) app.log.warn(`development: every request is treated as signed in by ${config.devEmail}`)

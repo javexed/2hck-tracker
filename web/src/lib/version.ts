@@ -11,6 +11,8 @@ async function own(): Promise<string> {
   return [...new Uint8Array(sum)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12)
 }
 let mine: string | null = null
+/** This copy has a sign-in in front of it to sign out of. */
+export const canSignOut = ref(false)
 let asked = 0
 async function check() {
   if (stale.value || !navigator.onLine || Date.now() - asked < 60_000) return
@@ -18,7 +20,8 @@ async function check() {
   try {
     const res = await fetch('/api/version', { cache: 'no-store', credentials: 'same-origin' })
     if (!res.ok) return
-    const { build } = (await res.json()) as { build: string }
+    const { build, signOut } = (await res.json()) as { build: string; signOut?: boolean }
+    canSignOut.value = !!signOut
     mine ??= await own()
     if (build && mine && build !== mine) stale.value = true
   } catch { /* no signal: ask again later */ }

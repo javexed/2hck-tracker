@@ -61,9 +61,9 @@ const print = () => window.print()
       <div><strong>{{ r.counts.serviceHours }}</strong> service hours</div>
       <div><strong>{{ r.awards.length }}</strong> {{ r.awards.length === 1 ? 'badge' : 'badges' }} earned</div>
       <div v-if="!whole"><strong>{{ r.counts.signedOff }}</strong> requirements signed off</div>
-      <div v-else><strong>{{ r.totals.stages }}</strong> OAS stages</div>
+      <div v-else><strong>{{ r.totals.stages }}</strong> outdoor skill stages</div>
     </div>
-    <p v-if="!whole" class="quiet small">In all: {{ r.totals.stages }} OAS stages · {{ r.totals.nights }} nights at camp · {{ r.totals.hikes }} hikes · {{ r.totals.serviceHours }} service hours</p>
+    <p v-if="!whole" class="quiet small">In all: {{ r.totals.stages }} outdoor skill stages · {{ r.totals.nights }} nights at camp · {{ r.totals.hikes }} hikes · {{ r.totals.serviceHours }} service hours</p>
 
     <section v-if="whole && r.stays.length" aria-label="Sections">
       <h2>Sections</h2>

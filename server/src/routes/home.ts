@@ -42,11 +42,13 @@ export function homeRoutes(db: Kysely<Database>): FastifyPluginAsync {
       const badgeOf = new Map(reqs.map((r) => [r.id, r.name]))
       const have = reqs.length && ids.length ? new Set((await db.selectFrom('requirement_mark').select(['member_id', 'requirement_id']).where('state', '=', 'done')
         .where('member_id', 'in', ids).where('requirement_id', 'in', reqs.map((r) => r.id)).execute()).map((m) => `${m.member_id} ${m.requirement_id}`)) : new Set<string>()
+      // A section that pays differently for a shared event: each youth is shown their own section's cost.
+      const otherCost = new Map((asked.length ? await db.selectFrom('event_section_cost').selectAll().where('event_id', 'in', asked.map((x) => x.e.id)).execute() : []).map((c) => [`${c.event_id} ${c.section_id}`, c.youth_cents]))
       const answers = asked.map(({ e, youth: waiting }) => {
         const work = e.requirement_ids.filter((r) => badgeOf.has(r))
         return {
           ...facts(e), costCents: e.cost_youth_cents, guestsAllowed: e.guests_allowed, costGuestCents: e.cost_guest_cents, badges: [...new Set(work.map((r) => badgeOf.get(r)!))].sort(),
-          youth: waiting.map((y) => ({ memberId: y.id, firstName: y.first_name, need: work.filter((r) => !have.has(`${y.id} ${r}`)).length })),
+          youth: waiting.map((y) => ({ memberId: y.id, firstName: y.first_name, costCents: otherCost.get(`${e.id} ${y.section_id}`) ?? e.cost_youth_cents, need: work.filter((r) => !have.has(`${y.id} ${r}`)).length })),
         }
       })
 
@@ -234,7 +236,7 @@ export function homeRoutes(db: Kysely<Database>): FastifyPluginAsync {
       const answers = mine.length ? await db.selectFrom('event_signup').select(['event_id', 'member_id', 'answer']).where('event_id', 'in', ids).where('member_id', 'in', mine.map((m) => m.id)).execute() : []
       const said = (event: number, member: number) => answers.find((a) => a.event_id === event && a.member_id === member)?.answer
       const shifts = await db.selectFrom('event_shift').select(['id', 'event_id', 'title', 'wanted', 'audience']).where('event_id', 'in', ids).where('wanted', '>', 0).orderBy('starts_at').orderBy('id').execute()
-      const on = shifts.length ? await db.selectFrom('event_shift_signup').select(['shift_id', 'member_id']).where('shift_id', 'in', shifts.map((s) => s.id)).execute() : []
+      const on = shifts.length ? await db.selectFrom('event_shift_signup').select(['shift_id', 'member_id', 'assigned']).where('shift_id', 'in', shifts.map((s) => s.id)).execute() : []
       const sheets = []
       for (const e of events) {
         const theirs = shifts.filter((s) => s.event_id === e.id)
@@ -244,7 +246,7 @@ export function homeRoutes(db: Kysely<Database>): FastifyPluginAsync {
         const couldYouth = !noYouth && youth.some((y) => e.sections.includes(y.section_id) && said(e.id, y.id) !== 'no')
         const couldAdult = adult && (adults.length ? adults.some((a) => said(e.id, a.id) !== 'no') : !e.leaders_only)
         if (theirs.some((s) => on.some((o) => o.shift_id === s.id && mine.some((m) => m.id === o.member_id)))) continue
-        const open = theirs.map((s) => ({ title: s.title, left: s.wanted - on.filter((o) => o.shift_id === s.id).length, audience: s.audience }))
+        const open = theirs.map((s) => ({ title: s.title, left: s.wanted - on.filter((o) => o.shift_id === s.id && o.assigned).length, audience: s.audience }))
           .filter((s) => s.left > 0 && ((s.audience !== 'adults' && couldYouth) || (s.audience !== 'youth' && couldAdult)))
         if (open.length) sheets.push({ eventId: e.id, title: e.title, startsAt: e.starts_at.toISOString(), open: open.length, first: open.slice(0, 3).map((s) => ({ title: s.title, left: s.left })) })
       }

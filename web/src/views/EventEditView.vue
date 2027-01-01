@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { EVENT_KINDS, REPEAT_MAX, LED_BY, PROGRAM_AREAS, RISK_TIERS, type RiskTier, type BadgeDetail, type BadgeSummary, type EventInput, type EventPlanInput, withoutTags } from 'shared'
+import { EVENT_KINDS, REPEAT_MAX, LED_BY, PROGRAM_AREAS, RISK_TIERS, type RiskTier, type BadgeDetail, type BadgeSummary, type EventInput, type EventKindDefault, type EventPlanInput, withoutTags } from 'shared'
 import { api, problemText } from '../api'
 import { toLocalInput } from '../lib/dates'
 import { useSession } from '../stores/session'
@@ -27,10 +27,23 @@ const f = ref({
   // A new event starts with both reminders on; one being edited or copied shows what it has.
   askAgain: true, askAgainDays: 3, remindGoing: true,
 })
+// The sections it is for. The one running it (the section in view for a new event) is always in; the others are ticked.
+const sections = ref<{ id: number; name: string }[]>([])
+const owner = ref(session.me?.section ?? 0)
+const also = ref<number[]>([])
+/** A section that pays differently: what it pays, as typed. */
+const otherCost = ref<Record<number, { on: boolean; youth: string; leader: string }>>({})
+const others = computed(() => sections.value.filter((s) => s.id !== owner.value))
+const shared = computed(() => others.value.filter((s) => also.value.includes(s.id)))
+const costOf = (id: number) => (otherCost.value[id] ??= { on: false, youth: '', leader: '' })
+const everySection = computed(() => others.value.length > 0 && others.value.every((s) => also.value.includes(s.id)))
+function allSections(on: boolean) { also.value = on ? others.value.map((s) => s.id) : [] }
 
 onMounted(async () => {
   try {
     catalogue.value = await api.badges()
+    sections.value = await api.allSections()
+    usual.value = await api.eventDefaults()
     // /events/new?title=…&about=…&area=… starts from an activity idea.
     if (props.id === undefined && copyOf === undefined) {
       if (typeof idea.title === 'string') Object.assign(f.value, { title: idea.title.slice(0, 150), description: typeof idea.about === 'string' ? idea.about.slice(0, 4000) : '', areas: typeof idea.area === 'string' && idea.area ? [idea.area] : [] })
@@ -45,6 +58,10 @@ onMounted(async () => {
       leadersOnly: e.leadersOnly, adultsOnly: e.adultsOnly, guestsAllowed: e.guestsAllowed, costGuest: e.costGuestCents ? String(e.costGuestCents / 100) : '', noAttendance: e.noAttendance, riskTier: e.riskTier, areas: [...e.areas], ledBy: e.ledBy as NonNullable<EventInput['ledBy']>, lead: e.lead, aims: e.aims,
       askAgain: !!e.reminders?.askAgainDays, askAgainDays: e.reminders?.askAgainDays ?? 3, remindGoing: !!e.reminders?.remindGoing,
     }
+    // An event being changed keeps the section that runs it; a copy is run by the section in view.
+    if (props.id !== undefined) owner.value = e.sections[0] ?? owner.value
+    also.value = e.sections.filter((s) => s !== owner.value)
+    otherCost.value = Object.fromEntries(e.sectionCosts.filter((c) => c.sectionId !== owner.value).map((c) => [c.sectionId, { on: true, youth: c.youthCents ? String(c.youthCents / 100) : '', leader: c.leaderCents ? String(c.leaderCents / 100) : '' }]))
     if (props.id !== undefined) went.value = { asked: e.reminders?.askedAgainAt ?? null, reminded: e.reminders?.remindedAt ?? null }
     if (props.id !== undefined) later.value = e.series?.later ?? 0
     if (props.id === undefined) copiedPlan = { firstAiders: e.firstAiders, hospital: e.hospital, meetingPoint: e.meetingPoint, pin: e.pin, route: e.route, evacuation: e.evacuation, emergencyDriver: e.emergencyDriver, equipment: e.equipment, risks: e.risks }
@@ -97,7 +114,7 @@ const following = ref(false)
 
 // When it is: one date with a start and an end time; "More than one day" adds a last day, "All day" hides the times.
 // A new event's end follows its start, by the type of event, until the leader sets the end themself.
-const touched = ref({ start: false, end: false })
+const touched = ref({ start: false, end: false, counts: false, badges: false })
 const isNew = props.id === undefined && copyOf === undefined
 const plusDays = (day: string, n: number) => { const d = new Date(`${day}T12:00`); d.setDate(d.getDate() + n); return toLocalInput(d.toISOString(), true) }
 const plusMinutes = (time: string, n: number) => { const [h, m] = time.split(':').map(Number); const t = Math.min(23 * 60 + 59, h! * 60 + m! + n); return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}` }
@@ -115,6 +132,35 @@ watch(() => [f.value.kind, f.value.day, f.value.startTime], () => {
   if (v.kind === 'Camp') Object.assign(v, { allDay: false, manyDays: true, endDay: v.day ? plusDays(v.day, 2) : '', endTime: '14:00' })
   else Object.assign(v, { allDay: false, manyDays: false, endDay: '', endTime: v.startTime ? plusMinutes(v.startTime, v.kind === 'Meeting' ? 90 : 120) : '' })
 })
+// What a new event starts with, by its type: the counts (a camp's nights from its dates, one hike, a service
+// event's hours from its times) and the badge work a Senior Scouter has set as usual for the type. Each stops
+// following the type once it is changed by hand.
+const usual = ref<EventKindDefault[]>([])
+const usualHere = computed(() => usual.value.find((u) => u.kind === f.value.kind))
+const filled = ref('')
+const setsUsual = computed(() => session.may('senior') || session.may('administer'))
+watch(() => [f.value.kind, f.value.day, f.value.endDay, f.value.manyDays, f.value.startTime, f.value.endTime, f.value.allDay], () => {
+  const v = f.value
+  if (!isNew || touched.value.counts || !v.kind) return
+  const last = v.manyDays && v.endDay ? v.endDay : v.day
+  const nights = v.day ? Math.max(0, Math.round((Date.parse(`${last}T12:00`) - Date.parse(`${v.day}T12:00`)) / 86400000)) : 0
+  const [h1, m1] = v.startTime.split(':').map(Number), [h2, m2] = v.endTime.split(':').map(Number)
+  const hours = !v.allDay && !v.manyDays && v.startTime && v.endTime ? Math.max(0, Math.round(((h2! * 60 + m2! - (h1! * 60 + m1!)) / 60) * 2) / 2) : 0
+  Object.assign(v, { nights: v.kind === 'Camp' ? Math.min(60, nights) : 0, hikes: v.kind === 'Hike' ? 1 : 0, serviceHours: v.kind === 'Community Service' ? hours : 0 })
+}, { flush: 'post' })
+watch(() => [f.value.kind, usual.value], async () => {
+  if (!isNew || touched.value.badges || f.value.leadersOnly || f.value.adultsOnly) return
+  const u = usualHere.value
+  f.value.requirementIds = u ? u.requirements.map((r) => r.id) : []
+  picked.value = []
+  filled.value = u ? f.value.kind : ''
+  for (const badgeId of new Set(u?.requirements.map((r) => r.badgeId) ?? [])) await addBadge(badgeId)
+})
+async function saveUsual() {
+  const n = f.value.requirementIds.length
+  if (!(await ask({ title: `The usual badge work for every ${f.value.kind}?`, body: n ? `Every new ${f.value.kind} in this section will start with the ${n} ${n === 1 ? 'requirement' : 'requirements'} ticked here. Each event can still be changed.` : `New ${f.value.kind} events in this section will start with no badge work.`, yes: 'Save as usual' }))) return
+  try { usual.value = await api.saveEventDefault({ kind: f.value.kind, requirementIds: f.value.requirementIds }); toast(n ? `Saved as the usual badge work for a ${f.value.kind}.` : `A new ${f.value.kind} now starts with no badge work.`) } catch (e) { problem.value = problemText(e) }
+}
 /** How long it runs, said back: "1 h 30 min", "2 nights". */
 const length = computed(() => {
   const v = f.value
@@ -149,9 +195,10 @@ async function addBadge(id: string) {
   }
 }
 const has = (id: string) => f.value.requirementIds.includes(id)
-const tick = (id: string, on: boolean) => (f.value.requirementIds = on ? [...f.value.requirementIds, id] : f.value.requirementIds.filter((r) => r !== id))
+const tick = (id: string, on: boolean) => (touched.value.badges = true, f.value.requirementIds = on ? [...f.value.requirementIds, id] : f.value.requirementIds.filter((r) => r !== id))
 const count = (b: BadgeDetail) => tickable(b).filter((r) => has(r.id)).length
 function all(b: BadgeDetail, on: boolean) {
+  touched.value.badges = true
   const ids = new Set(tickable(b).map((r) => r.id))
   f.value.requirementIds = [...f.value.requirementIds.filter((r) => !ids.has(r)), ...(on ? ids : [])]
 }
@@ -178,6 +225,8 @@ async function save() {
     costYouthCents: cents(v.costYouth), costLeaderCents: cents(v.costLeader), requirementIds: v.requirementIds,
     leadersOnly: v.leadersOnly, adultsOnly: v.adultsOnly && !v.leadersOnly, ...(copiedPlan ?? {}), guestsAllowed: v.guestsAllowed && !v.noAttendance, costGuestCents: v.guestsAllowed ? cents(v.costGuest) : 0, noAttendance: v.noAttendance, riskTier: v.riskTier, signupsOpen: v.signupsOpen && !v.noAttendance, areas: v.areas as EventInput['areas'], ledBy: v.ledBy, lead: v.lead, aims: v.aims,
     nights: Number(v.nights) || 0, hikes: Number(v.hikes) || 0, serviceHours: Number(v.serviceHours) || 0,
+    alsoSections: shared.value.map((s) => s.id),
+    sectionCosts: shared.value.filter((s) => otherCost.value[s.id]?.on).map((s) => ({ sectionId: s.id, youthCents: cents(otherCost.value[s.id]!.youth), leaderCents: cents(otherCost.value[s.id]!.leader) })),
     askAgainDays: v.askAgain && v.signupsOpen && !v.noAttendance ? v.askAgainDays : null, remindGoing: v.remindGoing && !v.noAttendance,
     ...(props.id === undefined && repeat.value ? { repeat: { weeks: repeat.value, until: until.value } } : {}),
   }
@@ -261,6 +310,23 @@ async function remove() {
     <div class="row">
       <UiSelect :model-value="forWhom" label="Who it is for" :options="FOR_WHOM" @update:model-value="setForWhom" />
     </div>
+    <fieldset v-if="others.length" class="sections">
+      <legend>Which sections</legend>
+      <div class="row">
+        <label v-for="s in sections" :key="s.id" class="ui-check"><input v-if="s.id === owner" type="checkbox" checked disabled /><input v-else v-model="also" type="checkbox" :value="s.id" /><span>{{ s.name }}<template v-if="s.id === owner"> (runs it)</template></span></label>
+        <UiButton variant="link" @click="allSections(!everySection)">{{ everySection ? 'Only ' + (sections.find((s) => s.id === owner)?.name ?? 'this one') : 'All sections' }}</UiButton>
+      </div>
+      <p v-if="shared.length" class="quiet small">{{ f.leadersOnly ? 'The Scouters of each section ticked are asked.' : f.adultsOnly ? 'The parents and Scouters of each section ticked are asked.' : 'It is on each of these sections’ calendars, and their families are asked.' }} Only {{ sections.find((s) => s.id === owner)?.name }} can change the event.</p>
+      <template v-if="!f.noAttendance">
+        <div v-for="s in shared" :key="s.id" class="row other-cost">
+          <UiCheck v-model="costOf(s.id).on">{{ s.name }} pay a different amount</UiCheck>
+          <template v-if="costOf(s.id).on">
+            <UiInput v-if="!f.leadersOnly && !f.adultsOnly" v-model="costOf(s.id).youth" type="number" min="0" step="0.01" :label="`${s.name} ($)`" :required="false" />
+            <UiInput v-model="costOf(s.id).leader" type="number" min="0" step="0.01" :label="f.leadersOnly || f.adultsOnly ? `${s.name} ($)` : `${s.name} leaders ($)`" :required="false" />
+          </template>
+        </div>
+      </template>
+    </fieldset>
     <div class="row">
       <UiCheck v-if="!f.noAttendance" v-model="f.signupsOpen">{{ f.leadersOnly ? 'Leaders can answer' : f.adultsOnly ? 'Parents and Scouters can answer' : 'Families can answer' }}</UiCheck>
       <UiCheck v-if="!f.noAttendance" v-model="f.guestsAllowed">Guests can come</UiCheck>
@@ -307,6 +373,7 @@ async function remove() {
     </fieldset>
     <fieldset v-if="!f.leadersOnly && !f.adultsOnly">
       <legend>Badge work</legend>
+      <p v-if="filled && filled === f.kind && !touched.badges" class="quiet small" role="status">Filled in with the usual badge work for a {{ f.kind }}. Change it to suit this one.</p>
       <div v-for="b in picked" :key="b.id" class="badge-pick">
         <div class="heading">
           <strong>{{ b.name }} <span class="count">{{ count(b) }} of {{ tickable(b).length }}</span></strong>
@@ -319,19 +386,20 @@ async function remove() {
           </li>
         </ul>
       </div>
-      <UiField v-slot="fl" label="Add a badge"><select :id="fl.id" class="ui-input" v-model="adding" @change="addBadge(adding)">
+      <UiField v-slot="fl" label="Add a badge"><select :id="fl.id" class="ui-input" v-model="adding" @change="touched.badges = true; addBadge(adding)">
           <option value="">Choose…</option>
           <optgroup v-for="g in groups" :key="g.label" :label="g.label">
             <option v-for="b in g.badges" :key="b.id" :value="b.id">{{ b.name }}</option>
           </optgroup>
         </select></UiField>
+      <p v-if="setsUsual && f.kind && (f.requirementIds.length || usualHere)"><UiButton variant="link" @click="saveUsual">{{ f.requirementIds.length ? `Make this the usual badge work for every ${f.kind}` : `Clear the usual badge work for a ${f.kind}` }}</UiButton></p>
     </fieldset>
     <fieldset v-if="!f.leadersOnly && !f.adultsOnly">
       <legend>Counts for each youth who comes</legend>
       <div class="row">
-        <UiInput v-model.number="f.nights" type="number" min="0" max="60" step="1" label="Nights at camp" :required="false" />
-        <UiInput v-model.number="f.hikes" type="number" min="0" max="20" step="1" label="Hikes" :required="false" />
-        <UiInput v-model.number="f.serviceHours" type="number" min="0" max="200" step="0.5" label="Service hours" :required="false" />
+        <UiInput v-model.number="f.nights" type="number" min="0" max="60" step="1" label="Nights at camp" :required="false" @input="touched.counts = true" />
+        <UiInput v-model.number="f.hikes" type="number" min="0" max="20" step="1" label="Hikes" :required="false" @input="touched.counts = true" />
+        <UiInput v-model.number="f.serviceHours" type="number" min="0" max="200" step="0.5" label="Service hours" :required="false" @input="touched.counts = true" />
       </div>
     </fieldset>
     <p v-if="id !== undefined && !f.noAttendance" class="quiet small">The emergency response plan has its own page: <RouterLink :to="`/events/${id}/plan`">open it</RouterLink> after saving.</p>
@@ -350,6 +418,8 @@ async function remove() {
 .repeat > span { padding-bottom: var(--space-3); }
 .remind { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); min-height: 2.75rem; }
 .remind .ui-input { width: auto; }
+.sections .row { align-items: center; }
+.other-cost { align-items: end; }
 .risk { display: grid; gap: var(--space-1); }
 .risk [data-risk] { border-left: 4px solid var(--line); padding-left: var(--space-2); }
 .risk [data-risk=green] { border-color: var(--ok); }

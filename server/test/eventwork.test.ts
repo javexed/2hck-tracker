@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { importCatalogue } from '../src/import/catalogue.js'
 import { setup } from './helpers.js'
+import { syncEventCounts } from '../src/counters.js'
 
 let t: Awaited<ReturnType<typeof setup>>
 let kim: number, lee: number, grown: number, eventId: number
@@ -47,7 +48,7 @@ describe('an event with badge work', () => {
   it('says on the home card what it counts toward and what each youth still needs', async () => {
     const card = (await t.as('mum@example.com', 'GET', '/api/home')).json().answers[0]
     expect(card.badges).toEqual(['Camping Skills 2'])
-    expect(card.youth).toEqual([{ memberId: kim, firstName: 'Kim', need: 1 }, { memberId: lee, firstName: 'Lee', need: 2 }])
+    expect(card.youth).toEqual([{ memberId: kim, firstName: 'Kim', costCents: 0, need: 1 }, { memberId: lee, firstName: 'Lee', costCents: 0, need: 2 }])
   })
   it('shows on the badge page which of the rest can be done there', async () => {
     const b = (await t.as('mum@example.com', 'GET', `/api/members/${kim}/badges/campingskills2`)).json()
@@ -71,5 +72,18 @@ describe('an event with badge work', () => {
     expect(await entries(kim)).toEqual([{ requirement_id: 'campingskills2.13', amount: '1.00', auto: false }, { requirement_id: 'campingskills2.13', amount: '3.00', auto: true }])
     expect((await t.as('all@example.com', 'PUT', `/api/events/${eventId}`, input({ nights: 3, status: 'cancelled' }))).statusCode).toBe(200)
     expect(await entries(kim)).toEqual([{ requirement_id: 'campingskills2.13', amount: '1.00', auto: false }])
+  })
+  it('counts each youth once however many people save the roll at the same moment', async () => {
+    const e = await t.db.insertInto('event').values({ title: 'Night hike', kind: 'Hike', starts_at: soon(-1), nights: 1, hikes: 0, service_hours: 2 }).returning('id').executeTakeFirstOrThrow()
+    await t.db.insertInto('event_attendance').values([kim, lee].map((member_id) => ({ event_id: e.id, member_id, source: 'tracker' as const }))).execute()
+    await syncEventCounts(t.db, e.id)
+    const count = async () => Number((await t.db.selectFrom('tally_entry').select((eb) => eb.fn.countAll<string>().as('n')).where('event_id', '=', e.id).executeTakeFirstOrThrow()).n)
+    const once = await count()
+    expect(once).toBeGreaterThan(0)
+    for (let round = 0; round < 5; round++) {
+      await Promise.all(Array.from({ length: 8 }, () => syncEventCounts(t.db, e.id)))
+      await Promise.all(Array.from({ length: 8 }, () => t.db.transaction().execute((tx) => syncEventCounts(tx, e.id))))
+    }
+    expect(await count()).toBe(once)
   })
 })

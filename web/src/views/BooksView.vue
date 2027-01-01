@@ -157,13 +157,13 @@ async function fileStatement() {
           </div>
         </section>
         <UiEmpty v-if="!books.entries.length" title="Nothing in the books for this year">Add money in and out as it happens, or bring in a file from the bank.</UiEmpty>
-        <div v-else class="wide"><table class="ledger">
+        <div v-else class="wide"><table class="ledger stacked">
           <thead><tr><th>Date</th><th>What</th><th class="num">In</th><th class="num">Out</th><th class="no-print"></th></tr></thead>
           <tbody>
             <tr v-for="e in books.entries" :key="e.id">
               <td class="nowrap">{{ e.onDay }}</td>
               <td>{{ e.description || e.category }}<div class="quiet small">{{ [e.category, e.eventTitle, e.claimedBy ? `${e.claimedBy}’s receipt` : '', e.reconciled ? 'seen at the bank' : ''].filter(Boolean).join(' · ') }}</div></td>
-              <td class="num">{{ e.kind === 'in' ? dollars(e.cents) : '' }}</td><td class="num">{{ e.kind === 'out' ? dollars(e.cents) : '' }}</td>
+              <td class="num" :data-label="e.kind === 'in' ? 'In' : undefined">{{ e.kind === 'in' ? dollars(e.cents) : '' }}</td><td class="num" :data-label="e.kind === 'out' ? 'Out' : undefined">{{ e.kind === 'out' ? dollars(e.cents) : '' }}</td>
               <td class="no-print nowrap"><UiButton v-if="e.receipt" variant="link" @click="receipt(e)">Receipt</UiButton><template v-if="mayChange(e)"><UiButton variant="link" @click="edit(e)">Change</UiButton><UiButton variant="link" :disabled="busy" @click="remove(e)">Remove</UiButton></template></td>
             </tr>
           </tbody>

@@ -24,7 +24,7 @@ const elapsed = computed(() => {
   const s = Math.max(0, Math.round((now.value - from) / 1000))
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`
 })
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+const when = (iso: string) => new Date(iso).toLocaleString('en-CA', { dateStyle: 'medium', timeStyle: 'short' })
 
 let timer: ReturnType<typeof setInterval> | undefined
 function take(next: MyScoutsState) {
@@ -156,7 +156,7 @@ async function removeScan(id: string) {
       <div v-for="d in state.decisions" :key="d.id" class="report-row decision">
         <div><strong><RouterLink v-if="d.memberId" :to="`/members/${d.memberId}`">{{ d.name }}</RouterLink><template v-else>{{ d.name }}</template></strong><div class="quiet">{{ d.section }}<template v-if="d.section"> · </template>{{ d.says }}</div></div>
         <div class="choices">
-          <UiButton v-if="d.kind === 'tracker_only'" variant="soft" :disabled="busy" @click="decide(d, 'inactive')">They have left</UiButton>
+          <UiButton v-if="d.kind === 'tracker_only' || d.kind === 'status'" variant="soft" :disabled="busy" @click="decide(d, 'inactive')">They have left</UiButton>
           <UiButton v-if="d.kind === 'myscouts_only' && d.section" variant="soft" :disabled="busy" @click="decide(d, 'add')">Add them</UiButton>
           <UiButton variant="soft" :disabled="busy" @click="decide(d, 'leave')">Leave as it is</UiButton>
         </div>

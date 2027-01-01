@@ -92,7 +92,7 @@ const by = (who: string) => (who ? ` by ${who}` : '')
 <template>
   <UiNotice v-if="problem" tone="problem">{{ problem }}</UiNotice>
   <template v-if="progress && member">
-    <UiPageHeading :title="progress.badge.name" :back="{ to: `/members/${id}`, label: `${member.firstName} ${member.lastName}` }">
+    <UiPageHeading :title="progress.badge.name" :back="{ to: `/members/${id}`, label: session.me?.role === 'youth' ? 'My badges' : `${member.firstName} ${member.lastName}` }">
       <template #icon><img v-if="progress.badge.hasImage" :src="`/api/badges/${progress.badge.id}/image`" alt="" width="72" height="72" /></template>
       <template #under>
         <p class="quiet">

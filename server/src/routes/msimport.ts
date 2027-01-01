@@ -67,12 +67,12 @@ export function myScoutsRoutes(db: Kysely<Database>, opts: MsImporter, sealer: S
       }
       return out.sort((a, b) => b.savedAt.localeCompare(a.savedAt))
     }
-    const SAYS = { tracker_only: 'Active in the tracker, not on the MyScouts list', myscouts_only: 'On the MyScouts list, not in the tracker', not_active: 'On the MyScouts list, not active in this section in the tracker' }
+    const SAYS = { tracker_only: 'Active in the tracker, not on the MyScouts list', myscouts_only: 'On the MyScouts list, not in the tracker', not_active: 'On the MyScouts list, not active in this section in the tracker', status: 'Active in the tracker' }
     async function decisions(): Promise<MyScoutsState['decisions']> {
       const rows = await db.selectFrom('myscouts_decision').leftJoin('section', 'section.id', 'myscouts_decision.section_id')
-        .select(['myscouts_decision.id', 'myscouts_decision.kind', 'myscouts_decision.name', 'myscouts_decision.member_id', 'myscouts_decision.detail', 'section.name as section'])
+        .select(['myscouts_decision.id', 'myscouts_decision.kind', 'myscouts_decision.name', 'myscouts_decision.member_id', 'myscouts_decision.detail', 'myscouts_decision.changed', 'section.name as section'])
         .where('decided', 'is', null).orderBy('myscouts_decision.kind').orderBy('myscouts_decision.name').execute()
-      return rows.map((d) => ({ id: d.id, kind: d.kind, name: d.name, memberId: d.member_id, section: d.section ?? '', says: [SAYS[d.kind], typeof d.detail.role === 'string' && d.detail.role ? `(${d.detail.role})` : ''].filter(Boolean).join(' ') }))
+      return rows.map((d) => ({ id: d.id, kind: d.kind, name: d.name, memberId: d.member_id, section: d.section ?? '', says: [[SAYS[d.kind], d.kind === 'status' ? `, but MyScouts shows the registration as "${String(d.detail.status ?? '')}"` : '', typeof d.detail.role === 'string' && d.detail.role ? ` (${d.detail.role})` : ''].join(''), d.changed].filter(Boolean).join('. ') }))
     }
     async function saved(): Promise<MyScoutsState['saved']> {
       const rows = await db.selectFrom('myscouts_login').selectAll().orderBy('id').execute()
@@ -289,11 +289,11 @@ export function myScoutsRoutes(db: Kysely<Database>, opts: MsImporter, sealer: S
       const today = new Date().toISOString().slice(0, 10)
       let memberId = d.member_id
       if (action === 'inactive') {
-        if (d.kind !== 'tracker_only' || !d.member_id || !d.section_id) return reply.code(400).send({ error: 'that cannot be done for this one' })
+        if ((d.kind !== 'tracker_only' && d.kind !== 'status') || !d.member_id) return reply.code(400).send({ error: 'that cannot be done for this one' })
         const m = await db.selectFrom('member').select(['id', 'section_id']).where('id', '=', d.member_id).executeTakeFirstOrThrow()
         // Their record sits in this section: they have left. Otherwise only their time in this section ends.
-        if (m.section_id === d.section_id) { await db.updateTable('member').set({ status: 'withdrawn', left_on: today, updated_at: new Date() }).where('id', '=', m.id).execute(); await syncStay(db, m.id) }
-        else await db.updateTable('member_section').set({ status: 'withdrawn', left_on: today }).where('member_id', '=', m.id).where('section_id', '=', d.section_id).where('status', '=', 'active').execute()
+        if (m.section_id === d.section_id || !d.section_id || d.kind === 'status') { await db.updateTable('member').set({ status: 'withdrawn', left_on: today, updated_at: new Date() }).where('id', '=', m.id).execute(); await syncStay(db, m.id) }
+        else await db.updateTable('member_section').set({ status: 'withdrawn', left_on: today }).where('member_id', '=', m.id).where('section_id', '=', d.section_id!).where('status', '=', 'active').execute()
       } else if (action === 'add') {
         if (d.kind !== 'myscouts_only' || !d.section_id) return reply.code(400).send({ error: 'that cannot be done for this one' })
         const x = d.detail as { firstName?: string; lastName?: string; number?: string; youth?: boolean; status?: string; year?: string }
@@ -305,7 +305,7 @@ export function myScoutsRoutes(db: Kysely<Database>, opts: MsImporter, sealer: S
         }).returning('id').executeTakeFirstOrThrow()).id
         await syncStay(db, memberId)
       }
-      await db.updateTable('myscouts_decision').set({ decided: action === 'leave' ? 'left' : 'done', decided_by: me.name, decided_at: new Date(), member_id: memberId }).where('id', '=', d.id).execute()
+      await db.updateTable('myscouts_decision').set({ decided: action === 'leave' ? 'left' : 'done', decided_by: me.name, decided_at: new Date(), member_id: memberId, answered_as: JSON.stringify(d.detail), changed: '' }).where('id', '=', d.id).execute()
       await audit(db, me, 'myscouts difference settled', { decision: d.id, kind: d.kind, action, member: memberId })
       return shown()
     })

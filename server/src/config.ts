@@ -25,6 +25,11 @@ export interface Config {
   viewAsReadOnly: boolean
   /** The preview copy only: keeps made-up things ready to try (a meeting on now, a camp, a seacan) and offers a reset. */
   demo: boolean
+  /**
+   * PUBLIC_DEMO=on: a demo anyone may open, with no sign-in in front. Every visitor is the same made-up Scouter in a
+   * made-up group, and the IT settings are for looking only. Needs DEMO=on, so never beside real records.
+   */
+  publicDemo?: boolean
   /** The address families open the tracker at, for links in emails. No trailing slash. */
   publicUrl: string
   /** Key for private details: 32 bytes, base64. */
@@ -59,6 +64,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     return value
   }
   const production = env.NODE_ENV === 'production'
+  const publicDemo = env.PUBLIC_DEMO === 'on'
+  if (publicDemo && env.DEMO !== 'on') throw new Error('PUBLIC_DEMO needs DEMO=on (and MESSAGING=test): it is for a made-up group only')
   const devEmail = env.DEV_EMAIL || undefined
   if (devEmail && production) throw new Error('DEV_EMAIL is for development only, not production')
   if (env.MYSCOUTS_COPY_FROM && production) throw new Error('MYSCOUTS_COPY_FROM is for development only, not production')
@@ -66,15 +73,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     port: Number(env.PORT ?? 3000),
     databaseUrl: need('DATABASE_URL'),
-    accessTeamDomain: devEmail ? (env.ACCESS_TEAM_DOMAIN ?? '') : need('ACCESS_TEAM_DOMAIN'),
-    accessAudience: devEmail ? (env.ACCESS_AUD ?? '') : need('ACCESS_AUD'),
+    accessTeamDomain: devEmail || publicDemo ? (env.ACCESS_TEAM_DOMAIN ?? '') : need('ACCESS_TEAM_DOMAIN'),
+    accessAudience: devEmail || publicDemo ? (env.ACCESS_AUD ?? '') : need('ACCESS_AUD'),
     webDir: env.WEB_DIR ? resolve(env.WEB_DIR) : undefined,
     devEmail,
     studioButton: env.STUDIO_BUTTON === 'on',
     messaging: env.MESSAGING === 'test' || (!!devEmail && env.MESSAGING !== 'off') ? 'test' : 'off',
-    viewAs: !!devEmail || env.VIEW_AS === 'on' || env.VIEW_AS === 'readonly',
+    viewAs: !!devEmail || publicDemo || env.VIEW_AS === 'on' || env.VIEW_AS === 'readonly',
     viewAsReadOnly: env.VIEW_AS === 'readonly',
     demo: demoOn(env),
+    publicDemo,
     publicUrl: (env.PUBLIC_URL || env.TRACKER_URL || '').replace(/\/+$/, ''),
     dataKey: need('DATA_KEY'),
     stImport: env.ST_IMPORT === 'on',

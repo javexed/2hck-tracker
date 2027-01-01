@@ -1,6 +1,7 @@
 // Recording progress: sign-offs, "ready for review", awards, tallies.
 // Every answer is the member's badge page afresh, so the screen shows what
 // the rules now make of it. Every change is in the audit log.
+import { dayAt } from '../wallclock.js'
 import type { FastifyPluginAsync } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
@@ -11,7 +12,7 @@ import { audit, marksReady, signsOff } from '../rules.js'
 import { mayViewMember, memberBadge } from './progress.js'
 
 /** A day as a moment: noon in Toronto, so it reads as that day wherever it is shown. */
-export const noonOn = (day: string) => new Date(`${day}T12:00:00-05:00`)
+export const noonOn = (day: string) => dayAt(day, 12)
 
 const MemberReq = Type.Object({ id: Type.Integer({ minimum: 1 }), requirementId: Type.String({ pattern: '^[A-Za-z0-9_.]{1,100}$' }) })
 const MemberBadgeParams = Type.Object({ id: Type.Integer({ minimum: 1 }), badgeId: Type.String({ pattern: '^[a-z0-9_]{1,80}$' }) })

@@ -56,15 +56,15 @@ async function pdf(contacts = true) {
       <template v-if="list.meetingPoint"><dt>Meeting point</dt><dd>{{ list.meetingPoint }}</dd></template>
     </dl>
     <p v-if="!list.people.length" class="quiet">Nobody has said yes yet.</p>
-    <table v-else class="emergency">
+    <table v-else class="emergency stacked">
       <thead><tr><th>Name</th><th>Reach the family</th><th>Allergies</th><th>Diet</th><th>Health</th></tr></thead>
       <tbody>
         <tr v-for="p in list.people" :key="p.memberId">
           <td><strong>{{ p.name }}</strong><div class="quiet small">{{ [p.kind === 'youth' ? p.patrol : 'Scouter', p.birthdate ? `born ${p.birthdate}` : ''].filter(Boolean).join(' · ') }}</div></td>
           <td><div v-for="x in p.phones" :key="x">{{ x }}</div><div v-for="x in p.address" :key="x" class="small">{{ x }}</div><div v-for="x in p.familyEmails" :key="x" class="quiet small">{{ x }}</div></td>
-          <td :class="{ flag: real(p.allergies) }"><div v-for="x in p.allergies" :key="x">{{ x }}</div></td>
-          <td><div v-for="x in p.diet" :key="x">{{ x }}</div></td>
-          <td><div v-for="x in p.health" :key="x">{{ x }}</div></td>
+          <td :data-label="p.allergies.length ? 'Allergies' : undefined" :class="{ flag: real(p.allergies) }"><div v-for="x in p.allergies" :key="x">{{ x }}</div></td>
+          <td :data-label="p.diet.length ? 'Diet' : undefined"><div v-for="x in p.diet" :key="x">{{ x }}</div></td>
+          <td :data-label="p.health.length ? 'Health' : undefined"><div v-for="x in p.health" :key="x">{{ x }}</div></td>
         </tr>
       </tbody>
     </table>

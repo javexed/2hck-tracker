@@ -15,7 +15,7 @@ const mixed = computed(() => new Set(props.children.map((c) => c.sectionKey)).si
 const cards = computed(() => props.children.map((c) => {
   const p = progress.value.get(c.memberId) ?? null
   const counts = p ? [
-    [p.stages, 'OAS stage', 'OAS stages'], [p.nights, 'night at camp', 'nights at camp'], [p.hikes, 'hike', 'hikes'], [p.serviceHours, 'service hour', 'service hours'],
+    [p.stages, 'outdoor skill stage', 'outdoor skill stages'], [p.nights, 'night at camp', 'nights at camp'], [p.hikes, 'hike', 'hikes'], [p.serviceHours, 'service hour', 'service hours'],
   ].filter(([n]) => n).map(([n, one, many]) => `${n} ${n === 1 ? one : many}`) : []
   const close = (p?.oas ?? []).flatMap((s) => (s.next && s.next.done && s.next.done < s.next.total ? [{ skill: s.skill.replace(/ Skills$/, ''), ...s.next }] : []))
     .sort((a, b) => b.done / b.total - a.done / a.total).slice(0, 2)

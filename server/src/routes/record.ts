@@ -1,5 +1,6 @@
 // A youth's Scouting record: what they did in a year (a year in review), or everything,
 // to print and take along when they move to another group. For whoever may see the member.
+import { dayAt, endOfDay } from '../wallclock.js'
 import type { FastifyPluginAsync } from 'fastify'
 import type { TypeBoxTypeProvider } from '@fastify/type-provider-typebox'
 import { Type } from 'typebox'
@@ -25,8 +26,8 @@ export function recordRoutes(db: Kysely<Database>): FastifyPluginAsync {
       const id = req.params.id
       if (!(await mayViewMember(db, req.me!, id))) return reply.code(404).send({ error: 'no such member' })
       const m = await db.selectFrom('member').select(['id', 'first_name', 'last_name', 'membership_number', 'scouting_since']).where('id', '=', id).executeTakeFirstOrThrow()
-      const from = req.query.from ? new Date(`${req.query.from}T00:00:00-05:00`) : null
-      const to = req.query.to ? new Date(`${req.query.to}T23:59:59-05:00`) : null
+      const from = req.query.from ? dayAt(req.query.from) : null
+      const to = req.query.to ? endOfDay(req.query.to) : null
       const within = (d: Date) => (!from || d >= from) && (!to || d <= to)
 
       const [cat, records] = await Promise.all([loadCatalogue(db), loadRecords(db, id)])

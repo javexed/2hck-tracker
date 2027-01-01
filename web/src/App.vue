@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { staff } from 'shared'
 import MenuDrawer from './components/MenuDrawer.vue'
 import DevSwitcher from './components/DevSwitcher.vue'
+import TourBar from './components/TourBar.vue'
 import { UiConfirmHost, ask, askText, toast } from './ui'
 import { setSelfNamer } from './api'
 const router = useRouter()
@@ -90,5 +91,6 @@ async function reset() {
     <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path fill="currentColor" d="M10 3l1.9 5.1L17 10l-5.1 1.9L10 17l-1.9-5.1L3 10l5.1-1.9L10 3zm8 10l.95 2.55L21.5 16.5l-2.55.95L18 20l-.95-2.55-2.55-.95 2.55-.95L18 13z" /></svg>
   </a>
   <UiConfirmHost />
+  <TourBar v-if="session.loaded && session.demo && session.realTester" />
   <DevSwitcher v-if="session.loaded" />
 </template>

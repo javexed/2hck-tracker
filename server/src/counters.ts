@@ -17,7 +17,13 @@ export type Counter = keyof typeof COUNTERS
 export const counterTotal = (tally: (requirementId: string) => number, counter: Counter) => Math.max(0, ...COUNTERS[counter].map(tally))
 
 /** Rewrites what this event adds: its numbers, for the youth marked as having come. */
-export async function syncEventCounts(db: Kysely<Database> | Transaction<Database>, eventId: number) {
+export async function syncEventCounts(outer: Kysely<Database> | Transaction<Database>, eventId: number): Promise<void> {
+  // Taking away and putting back happen as one step: on its own, each would be over before the next began.
+  if (!outer.isTransaction) return outer.transaction().execute((tx) => syncEventCounts(tx, eventId))
+  const db = outer
+  // One at a time for an event. Two people saving the roll together would each take away the old entries and
+  // each put theirs back: every youth counted twice. The second now waits here, then sees what the first left.
+  await db.selectFrom('event').select('id').where('id', '=', eventId).forNoKeyUpdate().execute()
   await db.deleteFrom('tally_entry').where('event_id', '=', eventId).where('auto', '=', true).execute()
   const e = await db.selectFrom('event').select(['title', 'starts_at', 'status', 'nights', 'hikes', 'service_hours', 'shift_hours_count']).where('id', '=', eventId).executeTakeFirst()
   if (!e || e.status === 'cancelled') return
@@ -28,7 +34,7 @@ export async function syncEventCounts(db: Kysely<Database> | Transaction<Databas
   const onShift = new Map<number, number>()
   if (e.shift_hours_count)
     for (const r of await db.selectFrom('event_shift_signup').innerJoin('event_shift', 'event_shift.id', 'event_shift_signup.shift_id')
-      .select(['event_shift_signup.member_id', 'event_shift.starts_at', 'event_shift.ends_at']).where('event_shift.event_id', '=', eventId).execute())
+      .select(['event_shift_signup.member_id', 'event_shift.starts_at', 'event_shift.ends_at']).where('event_shift.event_id', '=', eventId).where('event_shift_signup.assigned', '=', true).execute())
       // A slot with no time (something to bring) has no hours.
       if (r.starts_at && r.ends_at) onShift.set(r.member_id, (onShift.get(r.member_id) ?? 0) + (r.ends_at.getTime() - r.starts_at.getTime()) / 3600000)
   const amountsFor = (memberId: number): [Counter, number][] =>
